@@ -10,9 +10,9 @@ from events.access import family_events
 from events.models import Event
 from syncmily.localtime import localtime_or_utc
 from syncmily.safety import SafeCharField, SafeFormMixin
-from syncmily.text import normalize_text
+from syncmily.text import clean_visible_text, normalize_text
 
-from .models import Checklist, ChecklistItem
+from .models import DUPLICATE_TITLE_ERROR, Checklist, ChecklistItem
 
 SUBMISSION_SALT = "checklists.create"
 SUBMISSION_MAX_AGE = 86400
@@ -65,6 +65,13 @@ class ChecklistForm(SafeFormMixin, forms.ModelForm):
 
     def __init__(self, *args, workspace=None, user=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self.workspace = workspace
+        self.user = user
+        self._original_title = (
+            self.instance.title
+            if self.instance.pk and not self.instance._state.adding
+            else None
+        )
 
         self.fields["event"].required = False
 
@@ -99,6 +106,38 @@ class ChecklistForm(SafeFormMixin, forms.ModelForm):
                     },
                     salt=SUBMISSION_SALT,
                 )
+
+    def clean(self):
+        cleaned_data = super().clean()
+        title = clean_visible_text(cleaned_data.get("title", ""))
+        if not self.workspace or not title or "title" in self.errors:
+            return cleaned_data
+
+        is_token_retry = False
+        if self._original_title is None and self.user is not None:
+            token_id = read_submission(
+                cleaned_data.get("submission_token", ""),
+                self.user,
+                self.workspace,
+            )
+            if token_id is not None:
+                is_token_retry = Checklist.objects.filter(
+                    pk=token_id, workspace=self.workspace
+                ).exists()
+
+        if not is_token_retry and (
+            self._original_title is None
+            or title.casefold() != self._original_title.casefold()
+        ):
+            conflict = Checklist.objects.filter(
+                workspace=self.workspace,
+                title__iexact=title,
+            )
+            if self._original_title is not None:
+                conflict = conflict.exclude(pk=self.instance.pk)
+            if conflict.exists():
+                self.add_error("title", DUPLICATE_TITLE_ERROR)
+        return cleaned_data
 
 
 class ChecklistItemForm(SafeFormMixin, forms.ModelForm):
