@@ -1,7 +1,10 @@
 """The period bar, the month view and the weekends switch."""
 
+import shutil
+import subprocess
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
+from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
 
@@ -400,3 +403,84 @@ class TimezonePreservationAcrossViewsTests(TestCase):
         event.refresh_from_db()
         self.assertEqual(event.starts_at, ny_start)
         self.assertEqual(event.timezone_name, "America/New_York")
+
+
+class ListViewPlanFinderTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        User = get_user_model()
+        cls.parent = User.objects.create_user(username="finder_parent")
+        cls.kid = User.objects.create_user(username="Kid5")
+        cls.outsider = User.objects.create_user(username="finder_outsider")
+        cls.workspace = Workspace.objects.create(
+            name="Finder Family", primary_admin=cls.parent
+        )
+        cls.other_workspace = Workspace.objects.create(
+            name="Secret Family", primary_admin=cls.outsider
+        )
+        Membership.objects.create(
+            workspace=cls.workspace,
+            user=cls.kid,
+            role=Membership.Role.KID,
+            invited_by=cls.parent,
+            accepted_at=django_timezone.now(),
+        )
+        cls.list_url = reverse("events:workspace_list", args=[cls.workspace.pk])
+
+    def test_list_view_renders_finder_and_isolates_workspace_and_kid_visibility(self):
+        future = django_timezone.now() + timedelta(days=2)
+        for title, participants in (
+            ("test4 kid piano", [self.kid]),
+            ("test4 picnic & café", []),
+            ("Parent only dinner", [self.parent]),
+            ("Soccer practice", [self.kid]),
+        ):
+            ev = Event.objects.create(
+                title=title,
+                starts_at=future,
+                ends_at=future + timedelta(hours=1),
+                timezone_name="America/New_York",
+                workspace=self.workspace,
+                created_by=self.parent,
+            )
+            if participants:
+                ev.participants.set(participants)
+        Event.objects.create(
+            title="Unauthorized other family café",
+            starts_at=future,
+            ends_at=future + timedelta(hours=1),
+            timezone_name="America/New_York",
+            workspace=self.other_workspace,
+            created_by=self.outsider,
+        )
+
+        self.client.force_login(self.parent)
+        parent_res = self.client.get(self.list_url, {"view": "upcoming"})
+        self.assertContains(parent_res, "data-find-input")
+        self.assertContains(parent_res, "test4 kid piano")
+        self.assertContains(parent_res, "Kid5")
+        self.assertContains(parent_res, "test4 picnic &amp; café")
+        self.assertNotContains(parent_res, "Unauthorized other family café")
+
+        self.client.force_login(self.kid)
+        kid_res = self.client.get(self.list_url, {"view": "upcoming"})
+        self.assertContains(kid_res, "test4 kid piano")
+        self.assertNotContains(kid_res, "Parent only dinner")
+        self.assertNotContains(kid_res, "Unauthorized other family café")
+
+    def test_plan_finder_js_handles_multi_term_and_accents(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node is not installed")
+        test_file = Path(__file__).with_name("test_list_finder.cjs")
+        result = subprocess.run(
+            [node, "--test", str(test_file)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(
+            result.returncode,
+            0,
+            msg=f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}",
+        )

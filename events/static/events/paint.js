@@ -324,11 +324,20 @@
         var input = document.querySelector("[data-find-input]");
         if (!input) return;
         var empty = document.getElementById("find-empty");
-        input.addEventListener("input", function () {
-            var query = input.value.trim().toLocaleLowerCase();
+        function fold(text) {
+            return String(text || "")
+                .normalize("NFKD")
+                .replace(/[\u0300-\u036f]/g, "")
+                .toLocaleLowerCase();
+        }
+        function applyFilter() {
+            var words = fold(input.value).split(/\s+/).filter(Boolean);
             var shown = 0;
             document.querySelectorAll("[data-find-item]").forEach(function (row) {
-                var match = !query || row.textContent.toLocaleLowerCase().indexOf(query) >= 0;
+                var text = fold(row.textContent);
+                var match = words.every(function (word) {
+                    return text.indexOf(word) >= 0;
+                });
                 row.hidden = !match;
                 if (match) shown++;
             });
@@ -341,7 +350,9 @@
                 heading.hidden = !any;
             });
             if (empty) empty.hidden = shown > 0;
-        });
+        }
+        input.addEventListener("input", applyFilter);
+        if (input.value && input.value.trim()) applyFilter();
     });
 
     // ---- The colour editor: start each picker on the colour the member is drawn in now, and only
