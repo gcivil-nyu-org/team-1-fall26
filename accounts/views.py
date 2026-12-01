@@ -152,8 +152,10 @@ def workspace_detail(request, workspace_id):
     """
     Display a workspace only to its Primary Admin.
     """
+    # Scope to the caller's own families so another family's workspace 404s
+    # exactly like one that does not exist (#212).
     workspace = get_object_or_404(
-        Workspace,
+        family_workspaces(request.user),
         id=workspace_id,
     )
 
@@ -390,8 +392,9 @@ def manage_members(request, workspace_id):
     """
     Let the Primary Admin invite parents and kids to their workspace.
     """
+    # Scoped like workspace_detail so outsiders cannot probe for real ids (#212).
     workspace = get_object_or_404(
-        Workspace,
+        family_workspaces(request.user),
         id=workspace_id,
     )
 
