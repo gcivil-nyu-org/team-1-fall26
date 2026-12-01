@@ -176,25 +176,30 @@
 
         {% if event_details %}
             {% timezone timezone_name %}
-            <section class="review" id="event-review" aria-labelledby="review-heading">
+            <section class="review" id="event-review" data-event-review data-timezone="{{ timezone_name }}" data-is-edit="{% if is_edit %}true{% else %}false{% endif %}" aria-labelledby="review-heading">
                 <h2 id="review-heading">Review your event</h2>
-                <p class="span" role="status">{% if form.errors %}Not saved yet. Fix the details above, then check again.{% else %}{% if is_edit %}Looks right? Save your changes, or change anything above.{% else %}Looks right? Add it, or change anything above.{% endif %}{% endif %}</p>
+                <p class="span" role="status" data-review-prompt>{% if form.errors %}Not saved yet. Fix the details above, then check again.{% else %}{% if is_edit %}Looks right? Save your changes, or change anything above.{% else %}Looks right? Add it, or change anything above.{% endif %}{% endif %}</p>
                 <div class="facts">
-                    <div class="row"><div class="grow"><b>{{ event_details.title }}</b><small>{{ event_details.starts_at|date:"l j F" }}, {{ event_details.starts_at|clock }} to {% if event_details.starts_at|date:"Y-m-d" != event_details.ends_at|date:"Y-m-d" %}{{ event_details.ends_at|date:"D j M" }}, {% endif %}{{ event_details.ends_at|clock }} ({{ timezone_name }})</small></div></div>
-                    <div class="row"><div class="grow"><b>Who’s going</b><small translate="no">{% for participant in form.cleaned_data.participants %}{{ participant|person }}{% if not forloop.last %}, {% endif %}{% empty %}Whole family{% endfor %}</small></div></div>
-                    <div class="row"><div class="grow"><b>Where</b><small>{{ event_details.location|default:"No place set" }}{% if event_details.location %}, {{ event_details.get_transport_mode_display|lower }}{% endif %}</small></div></div>
-                    <div class="row"><div class="grow"><b>Drivers</b><small>{% if event_details.requires_transport %}{% include "events/_driver_summary.html" with event=event_details %}{% else %}No transportation requested{% endif %}</small></div></div>
-                    <div class="row"><div class="grow"><b>Status</b><small>{% if event_details.is_tentative %}Not confirmed yet{% else %}Confirmed{% endif %}</small></div></div>
+                    <div class="row"><div class="grow"><b data-review-title>{{ event_details.title }}</b><small data-review-when>{{ event_details.starts_at|date:"l j F" }}, {{ event_details.starts_at|clock }} to {% if event_details.starts_at|date:"Y-m-d" != event_details.ends_at|date:"Y-m-d" %}{{ event_details.ends_at|date:"D j M" }}, {% endif %}{{ event_details.ends_at|clock }} ({{ timezone_name }})</small></div></div>
+                    <div class="row"><div class="grow"><b>Who’s going</b><small translate="no" data-review-participants>{% for participant in form.cleaned_data.participants %}{{ participant|person }}{% if not forloop.last %}, {% endif %}{% empty %}Whole family{% endfor %}</small></div></div>
+                    <div class="row"><div class="grow"><b>Where</b><small data-review-where>{{ event_details.location|default:"No place set" }}{% if event_details.location %}, {{ event_details.get_transport_mode_display|lower }}{% endif %}</small></div></div>
+                    <div class="row"><div class="grow"><b>Drivers</b><small data-review-drivers>{% if event_details.requires_transport %}{% include "events/_driver_summary.html" with event=event_details %}{% else %}No transportation requested{% endif %}</small></div></div>
+                    <div class="row"><div class="grow"><b>Status</b><small data-review-status-label>{% if event_details.is_tentative %}Not confirmed yet{% else %}Confirmed{% endif %}</small></div></div>
                 </div>
                 {% if travel_checks %}
-                    <h3 class="review-sub">Time to travel between plans</h3>
-                    {% for check in travel_checks %}
-                        <div class="travel travel-{{ check.status }}" role="status">
-                            <b>{% if check.status == "insufficient" %}Not enough time to get there{% elif check.status == "sufficient" %}There’s time to get there{% else %}Travel time not checked{% endif %}</b>
-                            <p><span translate="no">{{ check.participant|person }}</span> goes from {{ check.previous_event.title }}{% if check.previous_event.location %} ({{ check.previous_event.location }}){% endif %} to {{ check.next_event.title }}{% if check.next_event.location %} ({{ check.next_event.location }}){% endif %}, with {{ check.available_minutes }} minute{{ check.available_minutes|pluralize }} between them{% if check.estimated_minutes is not None %}. The trip takes about {{ check.estimated_minutes }} minute{{ check.estimated_minutes|pluralize }} by {{ event_details.get_transport_mode_display|lower }}{% endif %}.</p>
-                            <p class="span">{% if check.status == "insufficient" %}Change the time or how they’ll get there.{% elif check.status == "sufficient" %}Leave a little extra for traffic and delays.{% else %}We couldn’t estimate this trip. Check it before saving.{% endif %}</p>
+                    <div data-review-travel>
+                        <h3 class="review-sub">Time to travel between plans</h3>
+                        <p class="span" data-review-travel-stale hidden>Details changed above. Click Check details to refresh travel times.</p>
+                        <div data-review-travel-list>
+                        {% for check in travel_checks %}
+                            <div class="travel travel-{{ check.status }}" role="status">
+                                <b>{% if check.status == "insufficient" %}Not enough time to get there{% elif check.status == "sufficient" %}There’s time to get there{% else %}Travel time not checked{% endif %}</b>
+                                <p><span translate="no">{{ check.participant|person }}</span> goes from {{ check.previous_event.title }}{% if check.previous_event.location %} ({{ check.previous_event.location }}){% endif %} to {{ check.next_event.title }}{% if check.next_event.location %} ({{ check.next_event.location }}){% endif %}, with {{ check.available_minutes }} minute{{ check.available_minutes|pluralize }} between them{% if check.estimated_minutes is not None %}. The trip takes about {{ check.estimated_minutes }} minute{{ check.estimated_minutes|pluralize }} by {{ event_details.get_transport_mode_display|lower }}{% endif %}.</p>
+                                <p class="span">{% if check.status == "insufficient" %}Change the time or how they’ll get there.{% elif check.status == "sufficient" %}Leave a little extra for traffic and delays.{% else %}We couldn’t estimate this trip. Check it before saving.{% endif %}</p>
+                            </div>
+                        {% endfor %}
                         </div>
-                    {% endfor %}
+                    </div>
                 {% endif %}
             </section>
             {% endtimezone %}
