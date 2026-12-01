@@ -92,7 +92,10 @@ def checklist_list(request, workspace_id):
     }
     visible = _visible_event_ids(request.user, shown)
     for checklist in shown:
-        if checklist.event_id not in visible:
+        checklist.event_hidden = (
+            bool(checklist.event_id) and checklist.event_id not in visible
+        )
+        if checklist.event_hidden:
             checklist.event = None
         else:
             checklist.event = participants.get(checklist.event_id, checklist.event)

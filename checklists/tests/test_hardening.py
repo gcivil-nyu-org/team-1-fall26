@@ -62,17 +62,55 @@ class KidPrivacyTests(HardeningBase):
 
         self.assertEqual(lst.status_code, 200)
         self.assertNotContains(lst, "Secret dinner")
+        self.assertNotContains(lst, "Not linked to an event")
         self.assertNotContains(detail, "Secret dinner")
+        self.assertNotContains(detail, "Not linked to an event")
 
-    def test_kid_sees_label_for_visible_event(self):
+        self.client.force_login(self.parent)
+        parent_lst = self.client.get(
+            reverse("checklists:list", args=[self.workspace.pk])
+        )
+        self.assertContains(parent_lst, "For Secret dinner")
+
+    def test_kid_sees_label_for_visible_event_and_unlinked_checklist(self):
         event = self.event(title="Open picnic")
         self.checklist.event = event
         self.checklist.save()
+        unlinked = Checklist.objects.create(
+            title="Chores", workspace=self.workspace, created_by=self.parent
+        )
         self.client.force_login(self.kid)
 
+        lst = self.client.get(reverse("checklists:list", args=[self.workspace.pk]))
         detail = self.client.get(reverse("checklists:detail", args=[self.checklist.pk]))
 
+        self.assertContains(lst, "For Open picnic")
+        self.assertContains(lst, "Not linked to an event")
         self.assertContains(detail, "Open picnic")
+
+        # Cross-workspace outsider is denied.
+        User = get_user_model()
+        outsider = User.objects.create_user(
+            username="outsider197", password="pw-12345-x"
+        )
+        other_ws = Workspace.objects.create(name="Other", primary_admin=outsider)
+        self.client.force_login(outsider)
+        self.assertEqual(
+            self.client.get(
+                reverse("checklists:list", args=[self.workspace.pk])
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("checklists:detail", args=[unlinked.pk])
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get(reverse("checklists:list", args=[other_ws.pk])).status_code,
+            200,
+        )
 
 
 class EventDropdownTests(HardeningBase):
