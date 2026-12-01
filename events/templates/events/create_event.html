@@ -44,7 +44,7 @@
             class="event-mode-panel"
             id="panel-manual-entry"
             {% if can_save and not is_edit and ocr_scan_url %}role="tabpanel" aria-labelledby="tab-manual-entry" data-event-tabpanel="manual"{% endif %}>
-            <form class="panel event-form" data-event-form id="event-form" method="post" action="{{ form_url }}">
+            <form class="panel event-form" data-event-form id="event-form" method="post" action="{{ form_url }}"{% if is_edit and event %} data-event-resource="{{ event.pk }}" data-event-schedule-url="{{ event_schedule_url }}"{% endif %}>
                 {% csrf_token %}
                 {% for field in form.hidden_fields %}{{ field }}{% endfor %}
                 <div class="notice ocr-form-banner" data-ocr-form-banner role="status" hidden></div>

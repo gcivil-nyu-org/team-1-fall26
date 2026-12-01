@@ -446,6 +446,16 @@ def edit_event(request, pk):
                 )
     elif request.method == "GET":
         remember_version(request, "event", event.pk, event.version)
+    edit_schedule_day = localtime_or_utc(
+        event.starts_at, ZoneInfo(timezone_name)
+    ).date()
+    edit_schedule_query = urlencode(
+        {
+            "date": edit_schedule_day,
+            "view": "day",
+            "timezone": timezone_name,
+        }
+    )
     return render(
         request,
         "events/create_event.html",
@@ -463,6 +473,10 @@ def edit_event(request, pk):
                 else reverse("accounts:dashboard")
             ),
             "form_url": reverse("events:edit", args=[event.pk]),
+            "event_schedule_url": (
+                f"{reverse('events:workspace_list', args=[event.workspace_id])}"
+                f"?{edit_schedule_query}"
+            ),
             "conflict_message": conflict_message,
             "travel_checks": travel_checks,
             "members": {
@@ -491,6 +505,17 @@ def delete_event(request, pk):
     timezone_name = _usable_zone(timezone_name, event.starts_at, event.ends_at)
     timezone_query = urlencode({"timezone": timezone_name})
     error = None
+    schedule_query = urlencode(
+        {
+            "date": localtime_or_utc(event.starts_at, ZoneInfo(timezone_name)).date(),
+            "view": "day",
+            "timezone": timezone_name,
+        }
+    )
+    schedule_url = (
+        f"{reverse('events:workspace_list', args=[event.workspace_id])}?"
+        f"{schedule_query}"
+    )
     if request.method == "POST":
         limited = _event_write_limited(request)
         if limited is not None:
@@ -499,16 +524,6 @@ def delete_event(request, pk):
         if action != "delete":
             error = "Choose Delete event to confirm, or Keep event to go back."
         else:
-            schedule_query = urlencode(
-                {
-                    "date": localtime_or_utc(
-                        event.starts_at, ZoneInfo(timezone_name)
-                    ).date(),
-                    "view": "day",
-                    "timezone": timezone_name,
-                }
-            )
-            schedule_url = reverse("events:workspace_list", args=[event.workspace_id])
             try:
                 with transaction.atomic():
                     event.delete()
@@ -516,8 +531,12 @@ def delete_event(request, pk):
                 event.pk = pk
                 error = "The event could not be deleted. Please try again."
             else:
+                request.session["just_deleted_event"] = {
+                    "pk": str(pk),
+                    "url": schedule_url,
+                }
                 messages.success(request, "Your event has been deleted.")
-                return redirect(f"{schedule_url}?{schedule_query}")
+                return redirect(schedule_url)
     return render(
         request,
         "events/delete_event.html",
@@ -525,6 +544,7 @@ def delete_event(request, pk):
             "event": event,
             "timezone_name": timezone_name,
             "timezone_query": timezone_query,
+            "event_schedule_url": schedule_url,
             "error": error,
             "workspace_url": (
                 reverse("accounts:workspace_detail", args=[event.workspace_id])
@@ -709,6 +729,7 @@ def event_detail(request, pk):
             "same_day": same_day,
             "local_day": local_day,
             "schedule_query": schedule_query,
+            "event_schedule_url": f"{list_url}?{schedule_query}",
             "list_url": list_url,
             "timezone_form": timezone_form,
             "timezone_name": timezone_name,
@@ -748,6 +769,7 @@ def event_list(request, workspace_id=None):
         "form": form,
         "schedule_form": form,
         "workspace": workspace,
+        "just_deleted_event": request.session.pop("just_deleted_event", None),
         # New sign-ups land here before they have a family; the page says what to do.
         "has_family": bool(workspace) or family_workspaces(request.user).exists(),
         "timezone_name": timezone.get_current_timezone_name(),
@@ -1145,10 +1167,12 @@ def change_event_time(request, pk):
             }
             messages.error(request, conflict_message)
             return redirect(detail_url)
-    event.starts_at, event.ends_at = starts_at, ends_at
     try:
-        event.full_clean(validate_unique=False)
-        event.save(update_fields=["starts_at", "ends_at", "updated_at"])
+        with transaction.atomic():
+            current = get_object_or_404(Event.objects.select_for_update(), pk=event.pk)
+            current.starts_at, current.ends_at = starts_at, ends_at
+            current.full_clean(validate_unique=False)
+            current.save(update_fields=["starts_at", "ends_at", "updated_at"])
     except ValidationError as error:
         messages.error(request, " ".join(error.messages))
     except DatabaseError:

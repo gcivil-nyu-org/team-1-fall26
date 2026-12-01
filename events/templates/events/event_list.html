@@ -4,6 +4,7 @@
 {% block add_event_query %}{% if create_query %}?{{ create_query }}{% endif %}{% endblock %}
 {% block content %}
 {% with view=form.cleaned_data.view %}
+    {% if just_deleted_event %}<div hidden data-deleted-event="{{ just_deleted_event.pk }}" data-deleted-redirect="{{ just_deleted_event.url }}"></div>{% endif %}
     {% include 'events/_flashes.html' %}
     {% if not has_family %}
         <section class="panel no-family" aria-labelledby="no-family-heading">
