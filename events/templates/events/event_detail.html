@@ -3,7 +3,7 @@
 {% block title %}{{ event.title }} | Syncmily{% endblock %}
 {% block content %}
 {% timezone timezone_name %}
-    <p class="crumbs" data-sheet-hide><a href="{% url 'accounts:dashboard' %}?week={{ local_day|date:'Y-m-d' }}">Week</a> / <a href="{{ list_url }}?{{ schedule_query }}">{{ event.starts_at|date:"l j F" }}</a></p>
+    <p class="crumbs" data-sheet-hide><a href="{% url 'accounts:dashboard' %}?week={{ local_day|date:'Y-m-d' }}&amp;timezone={{ timezone_name|urlencode }}">Week</a> / <a href="{{ list_url }}?{{ schedule_query }}">{{ event.starts_at|date:"l j F" }}</a></p>
     {% include 'events/_flashes.html' %}
     <div class="split">
         <section class="panel event-card" aria-labelledby="event-heading">

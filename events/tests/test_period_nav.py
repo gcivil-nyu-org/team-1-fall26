@@ -298,3 +298,105 @@ class PeriodLabelTests(TestCase):
             period_label("month", d(2026, 12, 1), d(2026, 12, 31), False),
             "December 2026",
         )
+
+
+class TimezonePreservationAcrossViewsTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        User = get_user_model()
+        cls.parent = User.objects.create_user(username="tz_parent")
+        cls.kid = User.objects.create_user(username="tz_kid")
+        cls.workspace = Workspace.objects.create(
+            name="Timezone Family", primary_admin=cls.parent
+        )
+        Membership.objects.create(
+            workspace=cls.workspace,
+            user=cls.kid,
+            role=Membership.Role.KID,
+            invited_by=cls.parent,
+            accepted_at=django_timezone.now(),
+        )
+        cls.list_url = reverse("events:workspace_list", args=[cls.workspace.pk])
+        cls.week_url = reverse("accounts:dashboard")
+
+    def setUp(self):
+        self.client.force_login(self.parent)
+
+    def test_switching_views_and_navigating_dates_preserves_timezone(self):
+        # Start in Month view with Europe/London selected.
+        month_res = self.client.get(
+            self.list_url,
+            {"view": "month", "date": "2026-11-15", "timezone": "Europe/London"},
+        )
+        self.assertEqual(month_res.context["timezone_name"], "Europe/London")
+        links = {
+            link["key"]: link["url"]
+            for link in month_res.context["period_nav"]["links"]
+        }
+        for key in ("day", "week", "month", "upcoming"):
+            self.assertIn("timezone=Europe%2FLondon", links[key])
+
+        # Follow Week link -> Dashboard Week view keeps Europe/London.
+        week_res = self.client.get(links["week"])
+        self.assertEqual(week_res.status_code, 200)
+        self.assertEqual(week_res.context["timezone_name"], "Europe/London")
+        self.assertContains(week_res, "Times are shown in Europe/London.")
+        self.assertContains(week_res, "Times are in Europe/London.")
+        nav = week_res.context["period_nav"]
+        self.assertIn("timezone=Europe%2FLondon", nav["previous_url"])
+        self.assertIn("timezone=Europe%2FLondon", nav["next_url"])
+        self.assertIn("timezone=Europe%2FLondon", nav["today_url"])
+
+        # Refreshing Week view preserves Europe/London.
+        refreshed = self.client.get(links["week"])
+        self.assertEqual(refreshed.context["timezone_name"], "Europe/London")
+
+        # Switch Week -> List -> Day -> Month -> Week repeatedly.
+        week_links = {link["key"]: link["url"] for link in nav["links"]}
+        list_res = self.client.get(week_links["upcoming"])
+        self.assertEqual(list_res.context["timezone_name"], "Europe/London")
+
+        list_links = {
+            link["key"]: link["url"] for link in list_res.context["period_nav"]["links"]
+        }
+        day_res = self.client.get(list_links["day"])
+        self.assertEqual(day_res.context["timezone_name"], "Europe/London")
+
+        day_links = {
+            link["key"]: link["url"] for link in day_res.context["period_nav"]["links"]
+        }
+        month_again = self.client.get(day_links["month"])
+        self.assertEqual(month_again.context["timezone_name"], "Europe/London")
+
+    def test_cross_timezone_date_boundary_and_stored_timestamps(self):
+        # 2026-11-01 23:30 EST == 2026-11-02 04:30 GMT (London).
+        ny_start = datetime(2026, 11, 1, 23, 30, tzinfo=NEW_YORK)
+        ny_end = datetime(2026, 11, 1, 23, 59, tzinfo=NEW_YORK)
+        event = Event.objects.create(
+            title="Late night call",
+            starts_at=ny_start,
+            ends_at=ny_end,
+            timezone_name="America/New_York",
+            workspace=self.workspace,
+            created_by=self.parent,
+        )
+
+        # In Europe/London, week of 2026-11-02 shows it on Monday Nov 2 at 04:30.
+        week_london = self.client.get(
+            self.week_url, {"week": "2026-11-02", "timezone": "Europe/London"}
+        )
+        self.assertContains(week_london, "Late night call")
+        self.assertContains(week_london, 'data-clock="04:30"')
+
+        # In Europe/London, Day view for 2026-11-02 shows it at 4:30 AM.
+        day_london = self.client.get(
+            self.list_url,
+            {"view": "day", "date": "2026-11-02", "timezone": "Europe/London"},
+        )
+        self.assertContains(day_london, "Late night call")
+        self.assertContains(day_london, "4:30 AM")
+
+        # Persisted timestamps and event.timezone_name remain unchanged.
+        event.refresh_from_db()
+        self.assertEqual(event.starts_at, ny_start)
+        self.assertEqual(event.timezone_name, "America/New_York")
