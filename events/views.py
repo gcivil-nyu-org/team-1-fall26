@@ -34,6 +34,7 @@ from .ai_suggestions import (
     ai_enabled,
     generate_event_suggestion,
 )
+from .conflicts import scheduling_conflict_message
 from .day import vertical_day
 from .forms import (
     EventDriverForm,
@@ -685,6 +686,17 @@ def event_detail(request, pk):
                 members.get(person.pk, {"user": person})
                 for person in other.participants.all()
             ]
+    can_edit = can_manage_drivers and event.source == Event.Source.SYNCMILY
+    time_conflict = (
+        request.session.pop(f"change_time_conflict:{event.pk}", None)
+        if request.method == "GET" and can_edit
+        else None
+    )
+    starts_input = _local_input(event.starts_at, ZoneInfo(event.timezone_name))
+    ends_input = _local_input(event.ends_at, ZoneInfo(event.timezone_name))
+    if isinstance(time_conflict, dict):
+        starts_input = time_conflict.get("starts_input", starts_input)
+        ends_input = time_conflict.get("ends_input", ends_input)
     return render(
         request,
         "events/event_detail.html",
@@ -701,12 +713,11 @@ def event_detail(request, pk):
             "timezone_form": timezone_form,
             "timezone_name": timezone_name,
             "can_create": can_manage_drivers,
-            "can_edit": can_manage_drivers and event.source == Event.Source.SYNCMILY,
+            "can_edit": can_edit,
             "driver_form": driver_form,
-            "starts_input": _local_input(
-                event.starts_at, ZoneInfo(event.timezone_name)
-            ),
-            "ends_input": _local_input(event.ends_at, ZoneInfo(event.timezone_name)),
+            "time_conflict": bool(time_conflict),
+            "starts_input": starts_input,
+            "ends_input": ends_input,
             # The leave-by card only makes sense for an upcoming event with a map pin.
             "show_trip": event.has_valid_coordinates
             and event.transport_mode == Event.TransportMode.TRANSIT
@@ -1100,7 +1111,7 @@ def change_event_time(request, pk):
         Event.objects.filter(
             workspace__in=family_workspaces(request.user, caregivers_only=True),
             source=Event.Source.SYNCMILY,
-        ),
+        ).prefetch_related("participants"),
         pk=pk,
     )
     detail_url = reverse("events:detail", args=[event.pk])
@@ -1110,17 +1121,31 @@ def change_event_time(request, pk):
     # Date and time come as separate boxes (the time follows the 12h/24h switch).
     # Same reading as the Edit event form: a time in the spring-forward gap is an
     # error that names the clock change; a fall-back time is its first occurrence.
-    form = EventTimeForm(request.POST, zone=ZoneInfo(event.timezone_name))
+    event_zone = ZoneInfo(event.timezone_name)
+    form = EventTimeForm(request.POST, zone=event_zone)
     if not form.is_valid():
         problems = form.non_field_errors()
         messages.error(
             request, " ".join(problems) if problems else "Choose a start and end time."
         )
         return redirect(detail_url)
-    event.starts_at, event.ends_at = (
-        form.cleaned_data["starts_at"],
-        form.cleaned_data["ends_at"],
-    )
+    starts_at, ends_at = form.cleaned_data["starts_at"], form.cleaned_data["ends_at"]
+    if not event.is_tentative and not form.cleaned_data.get("allow_overlap"):
+        conflict_message = scheduling_conflict_message(
+            workspace=event.workspace,
+            starts_at=starts_at,
+            ends_at=ends_at,
+            participants=list(event.participants.all()),
+            exclude_event_id=event.pk,
+        )
+        if conflict_message is not None:
+            request.session[f"change_time_conflict:{event.pk}"] = {
+                "starts_input": _local_input(starts_at, event_zone),
+                "ends_input": _local_input(ends_at, event_zone),
+            }
+            messages.error(request, conflict_message)
+            return redirect(detail_url)
+    event.starts_at, event.ends_at = starts_at, ends_at
     try:
         event.full_clean(validate_unique=False)
         event.save(update_fields=["starts_at", "ends_at", "updated_at"])
