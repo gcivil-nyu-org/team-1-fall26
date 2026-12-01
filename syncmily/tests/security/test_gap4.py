@@ -308,7 +308,7 @@ class SecurityEventLogging(Gap4Base):
         def event_404():
             self.signed_in(parent_b).get(reverse("events:detail", args=[self.event.pk]))
 
-        def members_403():
+        def members_404():
             self.signed_in(admin_b).get(
                 reverse("accounts:manage_members", args=[self.ws.pk])
             )
@@ -348,9 +348,10 @@ class SecurityEventLogging(Gap4Base):
                     [f"/events/{self.event.pk}/"],
                 ),
                 (
-                    "cross-household members 403",
-                    members_403,
-                    r"forbidden|denied|permission|403",
+                    # Another family's workspace answers 404 like a missing one (#212).
+                    "cross-household members 404",
+                    members_404,
+                    r"not found|40[34]|denied|forbidden",
                     [admin_b.username, str(admin_b.pk)],
                     [str(self.ws.pk)],
                 ),
