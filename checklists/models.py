@@ -11,6 +11,7 @@ from syncmily.text import clean_visible_text
 
 # The shared normalizer, under the name the checklist forms already use.
 clean_text = clean_visible_text
+DUPLICATE_TITLE_ERROR = "A checklist with this name already exists in this family."
 
 
 class Checklist(VersionedModel):
@@ -72,6 +73,27 @@ class Checklist(VersionedModel):
                 workspace_id=self.workspace_id,
             ).exists():
                 errors["event"] = "The event must belong to this workspace."
+
+        if self.workspace_id and self.title and "title" not in errors:
+            existing_title = None
+            if not self._state.adding and self.pk:
+                existing_title = (
+                    Checklist.objects.filter(pk=self.pk)
+                    .values_list("title", flat=True)
+                    .first()
+                )
+            if (
+                existing_title is None
+                or existing_title.casefold() != self.title.casefold()
+            ):
+                conflict = Checklist.objects.filter(
+                    workspace_id=self.workspace_id,
+                    title__iexact=self.title,
+                )
+                if self.pk:
+                    conflict = conflict.exclude(pk=self.pk)
+                if conflict.exists():
+                    errors["title"] = DUPLICATE_TITLE_ERROR
 
         if errors:
             raise ValidationError(errors)

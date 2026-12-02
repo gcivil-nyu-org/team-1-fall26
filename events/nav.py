@@ -21,6 +21,7 @@ def view_links(workspace, date, timezone_name):
     )
     tz = {"timezone": timezone_name} if timezone_name else {}
     on = {"date": date.isoformat()} if date else {}
+    week_query = {**({"week": date.isoformat()} if date else {}), **tz}
     links = [
         ("day", "Day", "D", f"{base}?{urlencode({'view': 'day', **on, **tz})}"),
         (
@@ -28,7 +29,7 @@ def view_links(workspace, date, timezone_name):
             "Week",
             "W",
             reverse("accounts:dashboard")
-            + (f"?{urlencode({'week': date.isoformat()})}" if date else ""),
+            + (f"?{urlencode(week_query)}" if week_query else ""),
         ),
         ("month", "Month", "M", f"{base}?{urlencode({'view': 'month', **on, **tz})}"),
         (
