@@ -332,3 +332,19 @@ class KidDayTests(TestCase):
             return len(queries)
 
         self.assertEqual(count(1), count(5))
+
+    def test_coming_up_names_the_date_for_plans_past_tomorrow(self):
+        """#194: a plan two weeks out reads "Thursday 12 Nov", not just "Thursday",
+        so it can't be mistaken for tomorrow (also a Thursday)."""
+        self.plan("Picnic", at(date(2026, 11, 12), 10), at(date(2026, 11, 12), 12))
+        self.plan(
+            "Swim",
+            at(date(2026, 10, 29), 9),
+            at(date(2026, 10, 29), 10),
+            people=[self.lucia],
+        )
+        response = self.dashboard(MORNING)
+        whens = re.findall(
+            r'<span class="kid-when">([^,<]+),', response.content.decode()
+        )
+        self.assertEqual(whens, ["Tomorrow", "Thursday 12 Nov"])
