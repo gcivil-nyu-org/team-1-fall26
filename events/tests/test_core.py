@@ -291,6 +291,14 @@ class WorkspaceEventTests(TestCase):
         )
         self.assertRedirects(retry, response.url)
         self.assertEqual(Event.objects.count(), 1)
+        edited = self.client.post(
+            self.create_url,
+            {**self.event_data, "title": "Edited title", "submission_token": token},
+        )
+        self.assertRedirects(edited, response.url)
+        self.assertEqual(Event.objects.count(), 1)
+        event.refresh_from_db()
+        self.assertEqual(event.title, "Edited title")
 
     def test_other_user_cannot_create_or_list_workspace_events(self):
         self.client.force_login(self.other_user)
@@ -602,7 +610,7 @@ class WorkspaceEventTests(TestCase):
             "submission_token": token,
         }
         with patch(
-            "events.views.Event.objects.get_or_create",
+            "events.views.Event.objects.update_or_create",
             side_effect=OperationalError("Temporary failure"),
         ):
             response = self.client.post(self.create_url, data)
@@ -916,7 +924,7 @@ class FamilyEventTests(TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertFalse(Event.objects.exists())
 
-    def test_retry_does_not_change_saved_participants(self):
+    def test_retry_with_same_token_updates_the_saved_event(self):
         token = self.token()
         response = self.client.post(
             self.create_url,
@@ -938,8 +946,8 @@ class FamilyEventTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(retry.url, response.url)
         self.assertEqual(Event.objects.count(), 1)
-        self.assertEqual(list(Event.objects.get().participants.all()), [self.kid])
-        self.assertEqual(Event.objects.get().title, self.data["title"])
+        self.assertEqual(list(Event.objects.get().participants.all()), [self.admin])
+        self.assertEqual(Event.objects.get().title, "Changed retry")
 
     def test_participant_save_failure_rolls_back_event_and_preserves_choices(self):
         token = self.token()

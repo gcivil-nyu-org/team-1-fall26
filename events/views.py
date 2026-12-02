@@ -273,7 +273,8 @@ def create_event(request, workspace_id=None):
                             day, zone = _local_day(event_details)
                             enforce_quota(workspace, "events_per_day", day=day, tz=zone)
                             enforce_quota(workspace, "events_rolling_30d")
-                        saved_event, created = Event.objects.get_or_create(
+                        # Same token again: update, so a changed resubmit is not lost.
+                        saved_event, _ = Event.objects.update_or_create(
                             submission_id=submission_id,
                             created_by=request.user,
                             workspace=workspace,
@@ -292,10 +293,7 @@ def create_event(request, workspace_id=None):
                                 "longitude": event_details.longitude,
                             },
                         )
-                        if created:
-                            saved_event.participants.set(
-                                form.cleaned_data["participants"]
-                            )
+                        saved_event.participants.set(form.cleaned_data["participants"])
                 except ValidationError as error:
                     form.add_error(None, error.messages)
                 except DatabaseError:
@@ -685,15 +683,16 @@ def event_detail(request, pk):
                 members.get(person.pk, {"user": person})
                 for person in other.participants.all()
             ]
+    people = [
+        members.get(person.pk, {"user": person}) for person in event.participants.all()
+    ]
     return render(
         request,
         "events/event_detail.html",
         {
             "event": event,
-            "people": [
-                members.get(person.pk, {"user": person})
-                for person in event.participants.all()
-            ],
+            "people": people,
+            "kid_included": any(person.get("is_kid") for person in people),
             "same_day": same_day,
             "local_day": local_day,
             "schedule_query": schedule_query,

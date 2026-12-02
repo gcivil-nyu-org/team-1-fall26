@@ -652,7 +652,7 @@ class EventDriverForm(forms.ModelForm):
         model = Event
         fields = ["requires_transport", "dropoff_driver", "pickup_driver"]
         labels = {
-            "requires_transport": "Transportation needed",
+            "requires_transport": "Someone needs a ride",
             "dropoff_driver": "Drop-off driver",
             "pickup_driver": "Pickup driver",
         }
@@ -670,6 +670,13 @@ class EventDriverForm(forms.ModelForm):
         for field in ("dropoff_driver", "pickup_driver"):
             self.fields[field].queryset = drivers
             self.fields[field].empty_label = "Not assigned"
+
+    def clean(self):
+        cleaned = super().clean()
+        # Turning the ride off clears the drivers, as the event form does.
+        if not cleaned.get("requires_transport"):
+            cleaned["dropoff_driver"] = cleaned["pickup_driver"] = None
+        return cleaned
 
 
 class PrefillForm(forms.Form):

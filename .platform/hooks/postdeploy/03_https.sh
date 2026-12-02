@@ -72,6 +72,11 @@ cat > "$NGINX_DIR/syncmily/security_headers.conf" <<CONF
 add_header Permissions-Policy "camera=(), microphone=(), geolocation=(self), payment=(), usb=()" always;
 $CSP_LINE
 add_header Reporting-Endpoints 'csp="/csp-report/"' always;
+# nginx owns these headers on the wire. Django's middleware copy only covers a response
+# that skips nginx, so drop it here rather than send both.
+proxy_hide_header Content-Security-Policy;
+proxy_hide_header Content-Security-Policy-Report-Only;
+proxy_hide_header Reporting-Endpoints;
 CONF
 
 # Static files keep the same security headers and add their cache rule.

@@ -162,14 +162,14 @@ class DriverAssignmentTests(TestCase):
                     self.assertEqual(self.event.dropoff_driver, self.owner)
                     self.assertEqual(self.event.pickup_driver, self.parent)
 
-    def test_requires_transport_before_a_driver_can_be_assigned(self):
-        response = self.client.post(
-            self.detail_url, {**self.data, "requires_transport": ""}
-        )
-        self.assertIn("dropoff_driver", response.context["driver_form"].errors)
+    def test_turning_the_ride_off_clears_drivers_in_one_save(self):
+        self.assign()
+        response = self.client.post(self.detail_url, {})
+        self.assertEqual(response.status_code, 302)
         self.event.refresh_from_db()
-        self.assertIsNone(self.event.dropoff_driver)
         self.assertFalse(self.event.requires_transport)
+        self.assertIsNone(self.event.dropoff_driver)
+        self.assertIsNone(self.event.pickup_driver)
 
     def test_child_can_view_assignments_but_cannot_change_them(self):
         self.assign()
@@ -416,13 +416,13 @@ class DriverAssignmentTests(TestCase):
         self.assertIn("pickup_driver", response.context["form"].errors)
         self.assertEqual(Event.objects.count(), 1)
 
-    def test_creation_retry_does_not_duplicate_or_change_driver_assignments(self):
+    def test_creation_retry_does_not_duplicate_and_updates_driver_assignments(self):
         url, data = self.creation_submission(**self.data)
         self.client.post(url, data)
         self.client.post(url, {**data, "pickup_driver": self.owner.pk})
         self.assertEqual(Event.objects.count(), 2)
         self.assertEqual(
-            Event.objects.exclude(pk=self.event.pk).get().pickup_driver, self.parent
+            Event.objects.exclude(pk=self.event.pk).get().pickup_driver, self.owner
         )
 
     def test_creation_by_second_caregiver_can_include_driver_assignments(self):

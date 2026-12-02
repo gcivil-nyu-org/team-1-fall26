@@ -24,6 +24,7 @@ from .access import (
     get_manageable_workspace,
     get_viewable_checklist,
     get_viewable_workspace,
+    viewable_checklists,
 )
 from .forms import ChecklistForm, ChecklistItemForm, read_submission
 from .models import Checklist, ChecklistItem
@@ -63,7 +64,8 @@ def checklist_list(request, workspace_id):
     workspace = get_viewable_workspace(request.user, workspace_id)
 
     checklists = (
-        Checklist.objects.filter(workspace=workspace)
+        viewable_checklists(request.user)
+        .filter(workspace=workspace)
         .select_related("event", "created_by")
         .annotate(
             total_items=Count("items"),

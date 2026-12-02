@@ -177,6 +177,10 @@ class KidEventVisibilityTests(TestCase):
         )
         self.assertContains(response, "kids included in this event")
         response = self.client.get(
+            reverse("events:detail", args=[self.parents_only.pk])
+        )
+        self.assertNotContains(response, "kids included in this event")
+        response = self.client.get(
             reverse("events:detail", args=[self.parent_import.pk])
         )
         self.assertContains(response, "the person who imported it")
