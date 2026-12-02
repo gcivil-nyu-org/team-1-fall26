@@ -104,7 +104,7 @@ class ChangeTimeFromEventPageTests(TestCase):
 
         self.client.force_login(self.kid)
         self.assertEqual(
-            self.change("2026-11-20T09:00", "2026-11-20T10:00").status_code, 404
+            self.change("2026-11-20T09:00", "2026-11-20T10:00").status_code, 403
         )
         page = self.client.get(reverse("events:detail", args=[self.event.pk]))
         self.assertNotContains(page, "Delete event")

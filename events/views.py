@@ -27,7 +27,12 @@ from syncmily.locking import CONFLICT_MESSAGE, expected_version, remember_versio
 from syncmily.ratelimit import allow, too_many_requests
 from syncmily.safety import Params, enforce_quota
 
-from .access import family_events, family_workspaces
+from .access import (
+    caregiver_workspace_or_deny,
+    family_events,
+    family_workspaces,
+    manageable_event_or_deny,
+)
 from .ai_forms import AIEventSuggestionForm
 from .ai_suggestions import (
     EventSuggestionError,
@@ -136,9 +141,7 @@ def create_event(request, workspace_id=None):
     if workspace_id is not None:
         if not request.user.is_authenticated:
             return redirect_to_login(request.get_full_path(), reverse("accounts:login"))
-        workspace = get_object_or_404(
-            family_workspaces(request.user, caregivers_only=True), pk=workspace_id
-        )
+        workspace = caregiver_workspace_or_deny(request.user, workspace_id)
     can_save = workspace is not None
     action = (
         Params(request.POST).choice(
@@ -353,14 +356,12 @@ def create_event(request, workspace_id=None):
 @login_required(login_url="accounts:login")
 @require_http_methods(["GET", "POST"])
 def edit_event(request, pk):
-    event = get_object_or_404(
-        Event.objects.filter(
-            workspace__in=family_workspaces(request.user, caregivers_only=True),
-            source=Event.Source.SYNCMILY,
-        )
+    event = manageable_event_or_deny(
+        request.user,
+        pk,
+        Event.objects.filter(source=Event.Source.SYNCMILY)
         .select_related("workspace")
         .prefetch_related("participants"),
-        pk=pk,
     )
     form = EventForm(
         request.POST if request.method == "POST" else None,
@@ -476,12 +477,10 @@ def edit_event(request, pk):
 @login_required(login_url="accounts:login")
 @require_http_methods(["GET", "POST"])
 def delete_event(request, pk):
-    event = get_object_or_404(
-        Event.objects.filter(
-            workspace__in=family_workspaces(request.user, caregivers_only=True),
-            source=Event.Source.SYNCMILY,
-        ).select_related("workspace"),
-        pk=pk,
+    event = manageable_event_or_deny(
+        request.user,
+        pk,
+        Event.objects.filter(source=Event.Source.SYNCMILY).select_related("workspace"),
     )
     timezone_form = EventTimezoneForm(request.GET, zone_default=event.timezone_name)
     timezone_name = event.timezone_name
@@ -1096,12 +1095,8 @@ def _local_input(moment, tz):
 def change_event_time(request, pk):
     """Change when an event happens, straight from the time on its page. Same rule as
     the Edit event form: a parent in the family, and not a Google Calendar copy."""
-    event = get_object_or_404(
-        Event.objects.filter(
-            workspace__in=family_workspaces(request.user, caregivers_only=True),
-            source=Event.Source.SYNCMILY,
-        ),
-        pk=pk,
+    event = manageable_event_or_deny(
+        request.user, pk, Event.objects.filter(source=Event.Source.SYNCMILY)
     )
     detail_url = reverse("events:detail", args=[event.pk])
     limited = _event_write_limited(request)
