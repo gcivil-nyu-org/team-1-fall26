@@ -82,11 +82,11 @@ def _shell(user):
             reverse("checklists:list", args=[workspace.pk]) if workspace else None
         ),
         # Only the primary admin has a family page today; everyone else sees the family
-        # on the week.
+        # on the week, so they get no Family tab rather than a second Calendar (#224).
         "family_url": (
             reverse("accounts:workspace_detail", args=[workspace.pk])
             if family and family["is_primary_admin"]
-            else reverse("accounts:dashboard")
+            else None
         ),
         "add_event_url": (
             reverse("events:workspace_create", args=[workspace.pk])
