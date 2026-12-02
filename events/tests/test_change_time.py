@@ -104,7 +104,7 @@ class ChangeTimeFromEventPageTests(TestCase):
 
         self.client.force_login(self.kid)
         self.assertEqual(
-            self.change("2026-11-20T09:00", "2026-11-20T10:00").status_code, 404
+            self.change("2026-11-20T09:00", "2026-11-20T10:00").status_code, 403
         )
         page = self.client.get(reverse("events:detail", args=[self.event.pk]))
         self.assertNotContains(page, "Delete event")
@@ -127,3 +127,137 @@ class ChangeTimeFromEventPageTests(TestCase):
         )
         page = self.client.get(reverse("events:detail", args=[self.event.pk]))
         self.assertNotContains(page, 'class="when-edit"')
+
+    def test_overlapping_plan_for_same_participant_is_blocked_and_offers_override(self):
+        self.event.participants.set([self.kid])
+        soccer = Event.objects.create(
+            created_by=self.admin,
+            workspace=self.workspace,
+            title="Soccer practice",
+            starts_at=datetime(2026, 11, 20, 9, 0, tzinfo=NEW_YORK),
+            ends_at=datetime(2026, 11, 20, 10, 30, tzinfo=NEW_YORK),
+            timezone_name="America/New_York",
+        )
+        soccer.participants.set([self.kid])
+
+        blocked = self.client.post(
+            reverse("events:change_time", args=[self.event.pk]),
+            {
+                "starts_date": "2026-11-20",
+                "starts_time": "09:30",
+                "ends_date": "2026-11-20",
+                "ends_time": "10:00",
+            },
+            follow=True,
+        )
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.starts_at, self.starts)
+        self.assertContains(blocked, "Scheduling conflict:")
+        self.assertContains(blocked, "Soccer practice")
+        self.assertContains(blocked, 'name="allow_overlap"')
+        self.assertContains(blocked, 'class="when-edit" open')
+        self.assertContains(blocked, 'name="starts_time" value="09:30"')
+
+        # Without allow_overlap on direct bypass, still blocked.
+        bypass = self.change("2026-11-20T09:15", "2026-11-20T09:45")
+        self.assertEqual(bypass.status_code, 302)
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.starts_at, self.starts)
+
+        # With allow_overlap="on", the change succeeds.
+        allowed = self.client.post(
+            reverse("events:change_time", args=[self.event.pk]),
+            {
+                "starts_date": "2026-11-20",
+                "starts_time": "09:30",
+                "ends_date": "2026-11-20",
+                "ends_time": "10:00",
+                "allow_overlap": "on",
+            },
+            follow=True,
+        )
+        self.assertContains(allowed, "Time changed.")
+        self.event.refresh_from_db()
+        self.assertEqual(
+            self.event.starts_at, datetime(2026, 11, 20, 9, 30, tzinfo=NEW_YORK)
+        )
+
+    def test_adjacent_different_participant_and_tentative_do_not_conflict(self):
+        self.event.participants.set([self.kid])
+        kid_morning = Event.objects.create(
+            created_by=self.admin,
+            workspace=self.workspace,
+            title="Morning club",
+            starts_at=datetime(2026, 11, 20, 9, 0, tzinfo=NEW_YORK),
+            ends_at=datetime(2026, 11, 20, 10, 30, tzinfo=NEW_YORK),
+            timezone_name="America/New_York",
+        )
+        kid_morning.participants.set([self.kid])
+
+        parent_only = Event.objects.create(
+            created_by=self.admin,
+            workspace=self.workspace,
+            title="Parent call",
+            starts_at=datetime(2026, 11, 20, 11, 0, tzinfo=NEW_YORK),
+            ends_at=datetime(2026, 11, 20, 12, 0, tzinfo=NEW_YORK),
+            timezone_name="America/New_York",
+        )
+        parent_only.participants.set([self.parent])
+
+        tentative = Event.objects.create(
+            created_by=self.admin,
+            workspace=self.workspace,
+            title="Maybe playdate",
+            starts_at=datetime(2026, 11, 20, 14, 0, tzinfo=NEW_YORK),
+            ends_at=datetime(2026, 11, 20, 15, 0, tzinfo=NEW_YORK),
+            timezone_name="America/New_York",
+            is_tentative=True,
+        )
+        tentative.participants.set([self.kid])
+
+        # Adjacent to 09:00-10:30
+        self.change("2026-11-20T10:30", "2026-11-20T11:30")
+        self.event.refresh_from_db()
+        self.assertEqual(
+            self.event.starts_at, datetime(2026, 11, 20, 10, 30, tzinfo=NEW_YORK)
+        )
+
+        # Overlaps parent_only (different participant)
+        self.change("2026-11-20T11:15", "2026-11-20T11:45")
+        self.event.refresh_from_db()
+        self.assertEqual(
+            self.event.starts_at, datetime(2026, 11, 20, 11, 15, tzinfo=NEW_YORK)
+        )
+
+        # Overlaps tentative event
+        self.change("2026-11-20T14:15", "2026-11-20T14:45")
+        self.event.refresh_from_db()
+        self.assertEqual(
+            self.event.starts_at, datetime(2026, 11, 20, 14, 15, tzinfo=NEW_YORK)
+        )
+
+    def test_midnight_boundary_overlap_blocked(self):
+        self.event.participants.set([self.kid])
+        late_other = Event.objects.create(
+            created_by=self.admin,
+            workspace=self.workspace,
+            title="Late night",
+            starts_at=datetime(2026, 11, 21, 0, 30, tzinfo=NEW_YORK),
+            ends_at=datetime(2026, 11, 21, 1, 30, tzinfo=NEW_YORK),
+            timezone_name="America/New_York",
+        )
+        late_other.participants.set([self.kid])
+
+        res = self.client.post(
+            reverse("events:change_time", args=[self.event.pk]),
+            {
+                "starts_date": "2026-11-20",
+                "starts_time": "23:00",
+                "ends_date": "2026-11-21",
+                "ends_time": "01:00",
+            },
+            follow=True,
+        )
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.starts_at, self.starts)
+        self.assertContains(res, "Scheduling conflict:")

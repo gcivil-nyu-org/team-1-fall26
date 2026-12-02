@@ -1,8 +1,10 @@
+import threading
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import TestCase, override_settings
+from django.db import close_old_connections, connections
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -74,15 +76,51 @@ class KidPrivacyTests(HardeningBase):
         item.refresh_from_db()
         self.assertFalse(item.is_completed)
 
-    def test_kid_sees_label_for_visible_event(self):
+        self.client.force_login(self.parent)
+        parent_lst = self.client.get(
+            reverse("checklists:list", args=[self.workspace.pk])
+        )
+        self.assertContains(parent_lst, "For Secret dinner")
+
+    def test_kid_sees_label_for_visible_event_and_unlinked_checklist(self):
         event = self.event(title="Open picnic")
         self.checklist.event = event
         self.checklist.save()
+        unlinked = Checklist.objects.create(
+            title="Chores", workspace=self.workspace, created_by=self.parent
+        )
         self.client.force_login(self.kid)
 
+        lst = self.client.get(reverse("checklists:list", args=[self.workspace.pk]))
         detail = self.client.get(reverse("checklists:detail", args=[self.checklist.pk]))
 
+        self.assertContains(lst, "For Open picnic")
+        self.assertContains(lst, "Not linked to an event")
         self.assertContains(detail, "Open picnic")
+
+        # Cross-workspace outsider is denied.
+        User = get_user_model()
+        outsider = User.objects.create_user(
+            username="outsider197", password="pw-12345-x"
+        )
+        other_ws = Workspace.objects.create(name="Other", primary_admin=outsider)
+        self.client.force_login(outsider)
+        self.assertEqual(
+            self.client.get(
+                reverse("checklists:list", args=[self.workspace.pk])
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("checklists:detail", args=[unlinked.pk])
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get(reverse("checklists:list", args=[other_ws.pk])).status_code,
+            200,
+        )
 
 
 class EventDropdownTests(HardeningBase):
@@ -234,3 +272,102 @@ class FloodTests(HardeningBase):
             for n in range(62)
         ]
         self.assertIn(429, codes)
+
+
+class ChecklistUniqueNameTests(HardeningBase):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.parent)
+        self.create_url = reverse("checklists:create", args=[self.workspace.pk])
+
+    def test_duplicate_name_rejected_on_create_with_case_and_whitespace(self):
+        first = self.client.post(
+            self.create_url, {"title": "Groceries List", "event": ""}
+        )
+        self.assertEqual(first.status_code, 302)
+
+        for variant in ("Groceries List", "groceries list", "  Groceries   List  "):
+            with self.subTest(variant=variant):
+                res = self.client.post(self.create_url, {"title": variant, "event": ""})
+                self.assertEqual(res.status_code, 200)
+                self.assertIn("title", res.context["form"].errors)
+        self.assertEqual(
+            Checklist.objects.filter(
+                workspace=self.workspace, title__iexact="Groceries List"
+            ).count(),
+            1,
+        )
+
+    def test_renaming_to_existing_name_rejected_while_keeping_own_name_allowed(self):
+        Checklist.objects.create(
+            title="Groceries", workspace=self.workspace, created_by=self.parent
+        )
+        other = Checklist.objects.create(
+            title="Chores", workspace=self.workspace, created_by=self.parent
+        )
+        event = self.event(title="Weekend trip")
+
+        edit_url = reverse("checklists:edit", args=[other.pk])
+        for variant in ("Groceries", "groceries", "  Groceries  "):
+            with self.subTest(variant=variant):
+                res = self.client.post(edit_url, {"title": variant, "event": ""})
+                self.assertEqual(res.status_code, 200)
+                self.assertIn("title", res.context["form"].errors)
+        other.refresh_from_db()
+        self.assertEqual(other.title, "Chores")
+
+        # Editing linked event without changing title succeeds.
+        ok = self.client.post(edit_url, {"title": "Chores", "event": event.pk})
+        self.assertEqual(ok.status_code, 302)
+        other.refresh_from_db()
+        self.assertEqual(other.event, event)
+
+    def test_same_name_allowed_in_different_workspaces(self):
+        Checklist.objects.create(
+            title="Groceries", workspace=self.workspace, created_by=self.parent
+        )
+        other_ws = Workspace.objects.create(
+            name="Other Fam", primary_admin=self.parent2
+        )
+        self.client.force_login(self.parent2)
+        res = self.client.post(
+            reverse("checklists:create", args=[other_ws.pk]),
+            {"title": "Groceries", "event": ""},
+        )
+        self.assertEqual(res.status_code, 302)
+        self.assertEqual(Checklist.objects.filter(title="Groceries").count(), 2)
+
+
+class ChecklistUniqueNameRaceTests(TransactionTestCase):
+    def test_concurrent_creates_with_same_name_only_save_one(self):
+        User = get_user_model()
+        parent = User.objects.create_user("cl_race_parent", password="x" * 14)
+        workspace = Workspace.objects.create(name="Race Family", primary_admin=parent)
+        url = reverse("checklists:create", args=[workspace.pk])
+        barrier = threading.Barrier(2)
+        statuses = []
+
+        def submit():
+            close_old_connections()
+            client = Client()
+            client.force_login(parent)
+            try:
+                barrier.wait(timeout=10)
+                res = client.post(url, {"title": "Packing", "event": ""})
+                statuses.append(res.status_code)
+            finally:
+                connections.close_all()
+
+        threads = [threading.Thread(target=submit) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30)
+
+        self.assertEqual(sorted(statuses), [200, 302])
+        self.assertEqual(
+            Checklist.objects.filter(
+                workspace=workspace, title__iexact="Packing"
+            ).count(),
+            1,
+        )

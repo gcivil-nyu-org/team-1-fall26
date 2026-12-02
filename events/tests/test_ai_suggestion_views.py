@@ -125,7 +125,8 @@ class AIEventSuggestionViewTests(TestCase):
 
         response = self.generate()
 
-        self.assertEqual(response.status_code, 404)
+        # The kid is in this family, so "no access" rather than "not found" (#192).
+        self.assertEqual(response.status_code, 403)
 
         mock_ai.assert_not_called()
 

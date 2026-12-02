@@ -1,7 +1,6 @@
-from datetime import timedelta
-
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, Q
@@ -30,8 +29,6 @@ from .forms import ChecklistForm, ChecklistItemForm, read_submission
 from .models import Checklist, ChecklistItem
 
 MAX_ITEMS_PER_CHECKLIST = QUOTAS.items_per_checklist
-# A second identical create inside this window is a double click or a retry.
-DUPLICATE_WINDOW = timedelta(seconds=30)
 
 
 class StaleEdit(Exception):
@@ -94,7 +91,10 @@ def checklist_list(request, workspace_id):
     }
     visible = _visible_event_ids(request.user, shown)
     for checklist in shown:
-        if checklist.event_id not in visible:
+        checklist.event_hidden = (
+            bool(checklist.event_id) and checklist.event_id not in visible
+        )
+        if checklist.event_hidden:
             checklist.event = None
         else:
             checklist.event = participants.get(checklist.event_id, checklist.event)
@@ -117,17 +117,23 @@ def checklist_list(request, workspace_id):
 # ---------------------------------------------------------
 
 
+def _attach_validation_errors(form, error):
+    if hasattr(error, "message_dict"):
+        for field, msgs in error.message_dict.items():
+            form.add_error(field if field in form.fields else None, msgs)
+    else:
+        form.add_error(None, error.messages)
+
+
 def _create_checklist(request, workspace, form):
     """Save the list this form describes, once.
 
     A signed token (the page carries one) names the list, so a double click or a
-    retried post finds the list it already made. A post without a token that repeats
-    the same person, family, title and event within 30 seconds gets the same list.
+    retried post finds the list it already made.
     """
     token_id = read_submission(
         form.cleaned_data.get("submission_token", ""), request.user, workspace
     )
-    title, event = form.cleaned_data["title"], form.cleaned_data.get("event")
     with transaction.atomic():
         # One create at a time per family: the same lock the quota check takes.
         Workspace.objects.select_for_update().only("pk").get(pk=workspace.pk)
@@ -135,15 +141,6 @@ def _create_checklist(request, workspace, form):
             found = Checklist.objects.filter(pk=token_id, workspace=workspace).first()
             if found is not None:
                 return found
-        found = Checklist.objects.filter(
-            workspace=workspace,
-            created_by=request.user,
-            title=title,
-            event=event,
-            created_at__gte=timezone.now() - DUPLICATE_WINDOW,
-        ).first()
-        if found is not None:
-            return found
         enforce_quota(workspace, "checklists")
         checklist = form.save(commit=False)
         checklist.workspace = workspace
@@ -175,6 +172,8 @@ def checklist_create(request, workspace_id):
                 checklist = _create_checklist(request, workspace, form)
             except QuotaExceeded as error:
                 form.add_error(None, error.messages)
+            except ValidationError as error:
+                _attach_validation_errors(form, error)
             else:
                 return redirect(
                     "checklists:detail",
@@ -265,6 +264,9 @@ def checklist_edit(request, checklist_id):
         if form.is_valid():
             try:
                 with transaction.atomic():
+                    Workspace.objects.select_for_update().only("pk").get(
+                        pk=checklist.workspace_id
+                    )
                     current = get_object_or_404(
                         Checklist.objects.select_for_update(), pk=checklist.pk
                     )
@@ -283,6 +285,8 @@ def checklist_edit(request, checklist_id):
                     checklist = form.save(commit=False)
                     checklist.full_clean()
                     checklist.save()
+            except ValidationError as error:
+                _attach_validation_errors(form, error)
             except StaleEdit:
                 # Show the saved list, so the person can review it and save again.
                 conflict_message = CONFLICT_MESSAGE

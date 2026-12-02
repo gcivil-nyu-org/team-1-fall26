@@ -22,7 +22,7 @@ from accounts.models import Workspace
 
 from . import places
 from .access import event_drivers, event_participants, family_workspaces
-from .conflicts import find_overlapping_events
+from .conflicts import scheduling_conflict_message
 from .models import Event, TripStart
 
 MIN_EVENT_DATE = EVENT_FIRST_DAY
@@ -610,39 +610,17 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
             participants = cleaned_data.get("participants")
 
             self.overlap_conflict = False
-            if (
-                self.workspace is not None
-                and participants
-                and not event.is_tentative
-                and not cleaned_data.get("allow_overlap")
-            ):
-                conflicts = find_overlapping_events(
+            if not event.is_tentative and not cleaned_data.get("allow_overlap"):
+                conflict_message = scheduling_conflict_message(
                     workspace=self.workspace,
                     starts_at=event.starts_at,
                     ends_at=event.ends_at,
-                    participants=participants,
+                    participants=list(participants) if participants else [],
                     exclude_event_id=event.pk,
                 )
-
-                conflict = conflicts.first()
-
-                if conflict is not None:
-                    conflicting_members = [
-                        member.username
-                        for member in participants
-                        if conflict.participants.filter(pk=member.pk).exists()
-                    ]
-
-                    member_names = ", ".join(conflicting_members)
-
+                if conflict_message is not None:
                     self.overlap_conflict = True
-                    self.add_error(
-                        None,
-                        f"Scheduling conflict: {member_names} already "
-                        f"has an event called '{conflict.title}' "
-                        "during the selected time. "
-                        "Choose another time, or tick Save anyway to keep both.",
-                    )
+                    self.add_error(None, conflict_message)
 
         return cleaned_data
 
@@ -731,6 +709,7 @@ class EventTimeForm(forms.Form):
     starts_time = forms.TimeField(input_formats=["%H:%M", "%H:%M:%S"])
     ends_date = forms.DateField(input_formats=["%Y-%m-%d"])
     ends_time = forms.TimeField(input_formats=["%H:%M", "%H:%M:%S"])
+    allow_overlap = forms.BooleanField(required=False)
 
     def __init__(self, *args, zone, **kwargs):
         super().__init__(*args, **kwargs)

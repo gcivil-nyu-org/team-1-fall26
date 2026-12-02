@@ -324,11 +324,20 @@
         var input = document.querySelector("[data-find-input]");
         if (!input) return;
         var empty = document.getElementById("find-empty");
-        input.addEventListener("input", function () {
-            var query = input.value.trim().toLocaleLowerCase();
+        function fold(text) {
+            return String(text || "")
+                .normalize("NFKD")
+                .replace(/[\u0300-\u036f]/g, "")
+                .toLocaleLowerCase();
+        }
+        function applyFilter() {
+            var words = fold(input.value).split(/\s+/).filter(Boolean);
             var shown = 0;
             document.querySelectorAll("[data-find-item]").forEach(function (row) {
-                var match = !query || row.textContent.toLocaleLowerCase().indexOf(query) >= 0;
+                var text = fold(row.textContent);
+                var match = words.every(function (word) {
+                    return text.indexOf(word) >= 0;
+                });
                 row.hidden = !match;
                 if (match) shown++;
             });
@@ -341,7 +350,9 @@
                 heading.hidden = !any;
             });
             if (empty) empty.hidden = shown > 0;
-        });
+        }
+        input.addEventListener("input", applyFilter);
+        if (input.value && input.value.trim()) applyFilter();
     });
 
     // ---- The colour editor: start each picker on the colour the member is drawn in now, and only
@@ -536,5 +547,95 @@
                 window.sessionStorage.setItem(key, String(Math.round(window.scrollY)));
             });
         } catch (error) { /* storage is off: the page still works, it just opens at the top */ }
+    });
+
+    // ---- Deleted event Back / bfcache protection: never leave the user on a stale
+    // Detail, Edit, or Delete page (or stranded on a 404 after deleting) when navigating Back. ----
+    ready(function () {
+        var KEY_PREFIX = "syncmily-deleted-event:";
+        function readDeleted(pk) {
+            try { return window.localStorage.getItem(KEY_PREFIX + pk); } catch (e) { return null; }
+        }
+        function writeDeleted(pk, url) {
+            try { window.localStorage.setItem(KEY_PREFIX + pk, url || "/accounts/dashboard/"); } catch (e) {}
+        }
+        function isBackForward() {
+            try {
+                var nav = window.performance && window.performance.getEntriesByType
+                    ? window.performance.getEntriesByType("navigation")
+                    : [];
+                return Boolean(nav && nav[0] && nav[0].type === "back_forward");
+            } catch (e) { return false; }
+        }
+
+        function replacePage(url) {
+            var target;
+            try {
+                target = new URL(url || "/accounts/dashboard/", window.location.origin);
+                if (target.origin !== window.location.origin) {
+                    target = new URL("/accounts/dashboard/", window.location.origin);
+                }
+            } catch (e) {
+                target = new URL("/accounts/dashboard/", window.location.origin);
+            }
+            var next = target.pathname + target.search + target.hash;
+            try {
+                if (window.history && window.history.replaceState) {
+                    window.history.replaceState(null, "", next);
+                    window.location.reload();
+                    return;
+                }
+            } catch (e) {}
+            window.location.assign(next);
+        }
+
+        var marker = document.querySelector("[data-deleted-event]");
+        if (marker && marker.dataset.deletedEvent) {
+            writeDeleted(marker.dataset.deletedEvent, marker.dataset.deletedRedirect);
+        }
+
+        var resource = document.querySelector("[data-event-resource]");
+        if (resource && (!resource.closest || !resource.closest("#sheet-body"))) {
+            var pk = resource.dataset.eventResource;
+            var fallbackUrl = resource.dataset.eventScheduleUrl || "/accounts/dashboard/";
+            var knownDeleted = readDeleted(pk);
+            if (knownDeleted) {
+                replacePage(knownDeleted);
+                return;
+            }
+            window.addEventListener("storage", function (event) {
+                if (event.key === KEY_PREFIX + pk && event.newValue) {
+                    replacePage(event.newValue);
+                }
+            });
+            window.addEventListener("pageshow", function (event) {
+                var saved = readDeleted(pk);
+                if (saved) {
+                    replacePage(saved);
+                    return;
+                }
+                if (!event.persisted && !isBackForward()) return;
+                fetch(window.location.href, { credentials: "same-origin", cache: "no-store" })
+                    .then(function (response) {
+                        if (response.status === 404 || response.status === 403) {
+                            replacePage(fallbackUrl);
+                        }
+                    })
+                    .catch(function () {});
+            });
+            return;
+        }
+
+        // On a 404 page for an event route reached via Back navigation or after deletion,
+        // send the user back to the calendar/schedule instead of leaving them on a 404.
+        if (document.querySelector(".auth-body")) {
+            var match = /^\/events\/(\d+)\/(?:edit\/|delete\/)?$/.exec(window.location.pathname);
+            if (match) {
+                var deletedRedirect = readDeleted(match[1]);
+                if (deletedRedirect || isBackForward()) {
+                    replacePage(deletedRedirect || "/accounts/dashboard/");
+                }
+            }
+        }
     });
 })();

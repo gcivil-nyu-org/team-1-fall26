@@ -27,13 +27,19 @@ from syncmily.locking import CONFLICT_MESSAGE, expected_version, remember_versio
 from syncmily.ratelimit import allow, too_many_requests
 from syncmily.safety import Params, enforce_quota
 
-from .access import family_events, family_workspaces
+from .access import (
+    caregiver_workspace_or_deny,
+    family_events,
+    family_workspaces,
+    manageable_event_or_deny,
+)
 from .ai_forms import AIEventSuggestionForm
 from .ai_suggestions import (
     EventSuggestionError,
     ai_enabled,
     generate_event_suggestion,
 )
+from .conflicts import scheduling_conflict_message
 from .day import vertical_day
 from .forms import (
     EventDriverForm,
@@ -136,9 +142,7 @@ def create_event(request, workspace_id=None):
     if workspace_id is not None:
         if not request.user.is_authenticated:
             return redirect_to_login(request.get_full_path(), reverse("accounts:login"))
-        workspace = get_object_or_404(
-            family_workspaces(request.user, caregivers_only=True), pk=workspace_id
-        )
+        workspace = caregiver_workspace_or_deny(request.user, workspace_id)
     can_save = workspace is not None
     action = (
         Params(request.POST).choice(
@@ -351,14 +355,12 @@ def create_event(request, workspace_id=None):
 @login_required(login_url="accounts:login")
 @require_http_methods(["GET", "POST"])
 def edit_event(request, pk):
-    event = get_object_or_404(
-        Event.objects.filter(
-            workspace__in=family_workspaces(request.user, caregivers_only=True),
-            source=Event.Source.SYNCMILY,
-        )
+    event = manageable_event_or_deny(
+        request.user,
+        pk,
+        Event.objects.filter(source=Event.Source.SYNCMILY)
         .select_related("workspace")
         .prefetch_related("participants"),
-        pk=pk,
     )
     form = EventForm(
         request.POST if request.method == "POST" else None,
@@ -443,6 +445,16 @@ def edit_event(request, pk):
                 )
     elif request.method == "GET":
         remember_version(request, "event", event.pk, event.version)
+    edit_schedule_day = localtime_or_utc(
+        event.starts_at, ZoneInfo(timezone_name)
+    ).date()
+    edit_schedule_query = urlencode(
+        {
+            "date": edit_schedule_day,
+            "view": "day",
+            "timezone": timezone_name,
+        }
+    )
     return render(
         request,
         "events/create_event.html",
@@ -460,6 +472,10 @@ def edit_event(request, pk):
                 else reverse("accounts:dashboard")
             ),
             "form_url": reverse("events:edit", args=[event.pk]),
+            "event_schedule_url": (
+                f"{reverse('events:workspace_list', args=[event.workspace_id])}"
+                f"?{edit_schedule_query}"
+            ),
             "conflict_message": conflict_message,
             "travel_checks": travel_checks,
             "members": {
@@ -474,12 +490,10 @@ def edit_event(request, pk):
 @login_required(login_url="accounts:login")
 @require_http_methods(["GET", "POST"])
 def delete_event(request, pk):
-    event = get_object_or_404(
-        Event.objects.filter(
-            workspace__in=family_workspaces(request.user, caregivers_only=True),
-            source=Event.Source.SYNCMILY,
-        ).select_related("workspace"),
-        pk=pk,
+    event = manageable_event_or_deny(
+        request.user,
+        pk,
+        Event.objects.filter(source=Event.Source.SYNCMILY).select_related("workspace"),
     )
     timezone_form = EventTimezoneForm(request.GET, zone_default=event.timezone_name)
     timezone_name = event.timezone_name
@@ -488,6 +502,17 @@ def delete_event(request, pk):
     timezone_name = _usable_zone(timezone_name, event.starts_at, event.ends_at)
     timezone_query = urlencode({"timezone": timezone_name})
     error = None
+    schedule_query = urlencode(
+        {
+            "date": localtime_or_utc(event.starts_at, ZoneInfo(timezone_name)).date(),
+            "view": "day",
+            "timezone": timezone_name,
+        }
+    )
+    schedule_url = (
+        f"{reverse('events:workspace_list', args=[event.workspace_id])}?"
+        f"{schedule_query}"
+    )
     if request.method == "POST":
         limited = _event_write_limited(request)
         if limited is not None:
@@ -496,16 +521,6 @@ def delete_event(request, pk):
         if action != "delete":
             error = "Choose Delete event to confirm, or Keep event to go back."
         else:
-            schedule_query = urlencode(
-                {
-                    "date": localtime_or_utc(
-                        event.starts_at, ZoneInfo(timezone_name)
-                    ).date(),
-                    "view": "day",
-                    "timezone": timezone_name,
-                }
-            )
-            schedule_url = reverse("events:workspace_list", args=[event.workspace_id])
             try:
                 with transaction.atomic():
                     event.delete()
@@ -513,8 +528,12 @@ def delete_event(request, pk):
                 event.pk = pk
                 error = "The event could not be deleted. Please try again."
             else:
+                request.session["just_deleted_event"] = {
+                    "pk": str(pk),
+                    "url": schedule_url,
+                }
                 messages.success(request, "Your event has been deleted.")
-                return redirect(f"{schedule_url}?{schedule_query}")
+                return redirect(schedule_url)
     return render(
         request,
         "events/delete_event.html",
@@ -522,6 +541,7 @@ def delete_event(request, pk):
             "event": event,
             "timezone_name": timezone_name,
             "timezone_query": timezone_query,
+            "event_schedule_url": schedule_url,
             "error": error,
             "workspace_url": (
                 reverse("accounts:workspace_detail", args=[event.workspace_id])
@@ -686,6 +706,17 @@ def event_detail(request, pk):
     people = [
         members.get(person.pk, {"user": person}) for person in event.participants.all()
     ]
+    can_edit = can_manage_drivers and event.source == Event.Source.SYNCMILY
+    time_conflict = (
+        request.session.pop(f"change_time_conflict:{event.pk}", None)
+        if request.method == "GET" and can_edit
+        else None
+    )
+    starts_input = _local_input(event.starts_at, ZoneInfo(event.timezone_name))
+    ends_input = _local_input(event.ends_at, ZoneInfo(event.timezone_name))
+    if isinstance(time_conflict, dict):
+        starts_input = time_conflict.get("starts_input", starts_input)
+        ends_input = time_conflict.get("ends_input", ends_input)
     return render(
         request,
         "events/event_detail.html",
@@ -696,16 +727,16 @@ def event_detail(request, pk):
             "same_day": same_day,
             "local_day": local_day,
             "schedule_query": schedule_query,
+            "event_schedule_url": f"{list_url}?{schedule_query}",
             "list_url": list_url,
             "timezone_form": timezone_form,
             "timezone_name": timezone_name,
             "can_create": can_manage_drivers,
-            "can_edit": can_manage_drivers and event.source == Event.Source.SYNCMILY,
+            "can_edit": can_edit,
             "driver_form": driver_form,
-            "starts_input": _local_input(
-                event.starts_at, ZoneInfo(event.timezone_name)
-            ),
-            "ends_input": _local_input(event.ends_at, ZoneInfo(event.timezone_name)),
+            "time_conflict": bool(time_conflict),
+            "starts_input": starts_input,
+            "ends_input": ends_input,
             # The leave-by card only makes sense for an upcoming event with a map pin.
             "show_trip": event.has_valid_coordinates
             and event.transport_mode == Event.TransportMode.TRANSIT
@@ -736,6 +767,7 @@ def event_list(request, workspace_id=None):
         "form": form,
         "schedule_form": form,
         "workspace": workspace,
+        "just_deleted_event": request.session.pop("just_deleted_event", None),
         # New sign-ups land here before they have a family; the page says what to do.
         "has_family": bool(workspace) or family_workspaces(request.user).exists(),
         "timezone_name": timezone.get_current_timezone_name(),
@@ -1095,12 +1127,12 @@ def _local_input(moment, tz):
 def change_event_time(request, pk):
     """Change when an event happens, straight from the time on its page. Same rule as
     the Edit event form: a parent in the family, and not a Google Calendar copy."""
-    event = get_object_or_404(
-        Event.objects.filter(
-            workspace__in=family_workspaces(request.user, caregivers_only=True),
-            source=Event.Source.SYNCMILY,
+    event = manageable_event_or_deny(
+        request.user,
+        pk,
+        Event.objects.filter(source=Event.Source.SYNCMILY).prefetch_related(
+            "participants"
         ),
-        pk=pk,
     )
     detail_url = reverse("events:detail", args=[event.pk])
     limited = _event_write_limited(request)
@@ -1109,20 +1141,36 @@ def change_event_time(request, pk):
     # Date and time come as separate boxes (the time follows the 12h/24h switch).
     # Same reading as the Edit event form: a time in the spring-forward gap is an
     # error that names the clock change; a fall-back time is its first occurrence.
-    form = EventTimeForm(request.POST, zone=ZoneInfo(event.timezone_name))
+    event_zone = ZoneInfo(event.timezone_name)
+    form = EventTimeForm(request.POST, zone=event_zone)
     if not form.is_valid():
         problems = form.non_field_errors()
         messages.error(
             request, " ".join(problems) if problems else "Choose a start and end time."
         )
         return redirect(detail_url)
-    event.starts_at, event.ends_at = (
-        form.cleaned_data["starts_at"],
-        form.cleaned_data["ends_at"],
-    )
+    starts_at, ends_at = form.cleaned_data["starts_at"], form.cleaned_data["ends_at"]
+    if not event.is_tentative and not form.cleaned_data.get("allow_overlap"):
+        conflict_message = scheduling_conflict_message(
+            workspace=event.workspace,
+            starts_at=starts_at,
+            ends_at=ends_at,
+            participants=list(event.participants.all()),
+            exclude_event_id=event.pk,
+        )
+        if conflict_message is not None:
+            request.session[f"change_time_conflict:{event.pk}"] = {
+                "starts_input": _local_input(starts_at, event_zone),
+                "ends_input": _local_input(ends_at, event_zone),
+            }
+            messages.error(request, conflict_message)
+            return redirect(detail_url)
     try:
-        event.full_clean(validate_unique=False)
-        event.save(update_fields=["starts_at", "ends_at", "updated_at"])
+        with transaction.atomic():
+            current = get_object_or_404(Event.objects.select_for_update(), pk=event.pk)
+            current.starts_at, current.ends_at = starts_at, ends_at
+            current.full_clean(validate_unique=False)
+            current.save(update_fields=["starts_at", "ends_at", "updated_at"])
     except ValidationError as error:
         messages.error(request, " ".join(error.messages))
     except DatabaseError:

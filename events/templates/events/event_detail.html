@@ -3,13 +3,13 @@
 {% block title %}{{ event.title }} | Syncmily{% endblock %}
 {% block content %}
 {% timezone timezone_name %}
-    <p class="crumbs" data-sheet-hide><a href="{% url 'accounts:dashboard' %}?week={{ local_day|date:'Y-m-d' }}">Week</a> / <a href="{{ list_url }}?{{ schedule_query }}">{{ event.starts_at|date:"l j F" }}</a></p>
+    <p class="crumbs" data-sheet-hide><a href="{% url 'accounts:dashboard' %}?week={{ local_day|date:'Y-m-d' }}&amp;timezone={{ timezone_name|urlencode }}">Week</a> / <a href="{{ list_url }}?{{ schedule_query }}">{{ event.starts_at|date:"l j F" }}</a></p>
     {% include 'events/_flashes.html' %}
     <div class="split">
-        <section class="panel event-card" aria-labelledby="event-heading">
+        <section class="panel event-card" aria-labelledby="event-heading" data-event-resource="{{ event.pk }}" data-event-schedule-url="{{ event_schedule_url }}">
             <h1 id="event-heading" data-sheet-hide>{{ event.title }}</h1>
             {% if can_edit %}
-                <details class="when-edit">
+                <details class="when-edit"{% if time_conflict %} open{% endif %}>
                     <summary class="span when-line" title="Change the time"><span>{% if event.starts_at|date:"Y-m-d" == event.ends_at|date:"Y-m-d" %}{{ event.starts_at|date:"l j F" }}, {{ event.starts_at|clock }} to {{ event.ends_at|clock }}{% else %}{{ event.starts_at|date:"D j M" }}, {{ event.starts_at|clock }} to {{ event.ends_at|date:"D j M" }}, {{ event.ends_at|clock }}{% endif %}</span><span class="when-edit-hint">Change</span></summary>
                     <form class="when-form" method="post" action="{% url 'events:change_time' event.pk %}">
                         {% csrf_token %}
@@ -17,6 +17,7 @@
                         <span class="when-pair"><input id="when-starts-date" type="date" name="starts_date" value="{{ starts_input|slice:':10' }}" required><input id="when-starts-time" type="time" name="starts_time" value="{{ starts_input|slice:'11:' }}" aria-label="Start time" required></span>
                         <label for="when-ends-date">Ends</label>
                         <span class="when-pair"><input id="when-ends-date" type="date" name="ends_date" value="{{ ends_input|slice:':10' }}" required><input id="when-ends-time" type="time" name="ends_time" value="{{ ends_input|slice:'11:' }}" aria-label="End time" required></span>
+                        {% if time_conflict %}<label class="check overlap-anyway"><input type="checkbox" name="allow_overlap" value="on"> Save anyway and keep both plans</label>{% endif %}
                         <p class="when-tz">In {{ event.timezone_name }}</p>
                         <button class="btn" type="submit">Save time</button>
                     </form>

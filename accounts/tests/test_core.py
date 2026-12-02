@@ -98,7 +98,26 @@ class WorkspaceCreationTests(TestCase):
             )
         )
 
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.status_code, 404)
+
+    def test_other_family_workspace_looks_like_a_missing_one(self):
+        # #212: a real workspace from another family must answer the same as
+        # a made-up id, so the status does not reveal which ids are real.
+        workspace = Workspace.objects.create(
+            name="Private Family",
+            primary_admin=self.user,
+        )
+        fake_id = "4cddceba-67c7-4daf-81a9-01955f94aac8"
+        self.client.force_login(self.other_user)
+
+        for name in ("accounts:workspace_detail", "accounts:manage_members"):
+            with self.subTest(route=name):
+                real = self.client.get(
+                    reverse(name, kwargs={"workspace_id": workspace.id})
+                )
+                fake = self.client.get(reverse(name, kwargs={"workspace_id": fake_id}))
+                self.assertEqual(real.status_code, 404)
+                self.assertEqual(fake.status_code, 404)
 
     def test_empty_workspace_name_is_rejected(self):
         self.client.force_login(self.user)
@@ -222,9 +241,12 @@ class MemberInvitationTests(TestCase):
         self.assertEqual(next_member_username(Membership.Role.KID), "Kid2")
 
     def test_other_parent_cannot_invite(self):
-        parent = self.invite("p@example.com", Membership.Role.PARENT).user
-        parent.is_active = True
-        parent.save()
+        # A joined parent in the same family is refused with 403; outsiders
+        # (including not-yet-accepted invitees) get 404 (#212).
+        membership = self.invite("p@example.com", Membership.Role.PARENT)
+        accept_invitation(membership)
+        parent = membership.user
+        parent.refresh_from_db()
         self.client.force_login(parent)
 
         response = self.client.post(

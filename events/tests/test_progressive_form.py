@@ -1,4 +1,7 @@
+import shutil
+import subprocess
 from datetime import timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
@@ -300,4 +303,70 @@ class ProgressiveEventFormTests(TestCase):
         self.assertContains(
             response,
             "To save an event, choose a family where you’re a parent.",
+        )
+
+    def test_review_panel_exposes_live_sync_markers_and_cancelling_edit_does_not_save(
+        self,
+    ):
+        payload = self.create_payload(
+            title="Picnic",
+            start_time="10:00",
+            end_time="12:00",
+            action="preview",
+        )
+        preview = self.client.post(self.create_url, payload)
+        self.assertEqual(preview.status_code, 200)
+        for marker in (
+            "data-event-review",
+            "data-review-title",
+            "data-review-when",
+            "data-review-participants",
+            "data-review-where",
+            "data-review-drivers",
+            "data-review-status-label",
+            "data-review-prompt",
+        ):
+            self.assertContains(preview, marker)
+
+        # Save event, preview an edit, then cancel without saving.
+        self.client.post(self.create_url, self.create_payload(action="save"))
+        event = Event.objects.latest("pk")
+        edit_url = reverse("events:edit", args=[event.pk])
+        edit_preview = self.client.post(
+            edit_url,
+            {
+                "title": "Edited Picnic",
+                "date": self.tomorrow.isoformat(),
+                "start_time": "10:00",
+                "end_time": "12:30",
+                "timezone": "America/New_York",
+                "transport_mode": "driving",
+                "version": event.version,
+                "action": "preview",
+            },
+        )
+        self.assertEqual(edit_preview.status_code, 200)
+        self.assertContains(edit_preview, "Edited Picnic")
+        self.assertContains(edit_preview, "12:30 PM")
+        # Navigating to Cancel (event detail) leaves original event untouched.
+        cancel_res = self.client.get(reverse("events:detail", args=[event.pk]))
+        self.assertEqual(cancel_res.status_code, 200)
+        event.refresh_from_db()
+        self.assertEqual(event.title, "Soccer practice")
+
+    def test_review_panel_js_syncs_edited_fields(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node is not installed")
+        test_file = Path(__file__).with_name("test_review_sync.cjs")
+        result = subprocess.run(
+            [node, "--test", str(test_file)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(
+            result.returncode,
+            0,
+            msg=f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}",
         )

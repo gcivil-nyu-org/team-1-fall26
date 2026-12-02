@@ -1,4 +1,7 @@
+import shutil
+import subprocess
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -145,12 +148,19 @@ class EventDeletionTests(TestCase):
         self.assertEventExists()
 
     def test_children_pending_members_and_outsiders_cannot_delete(self):
-        for user in (self.kid, self.pending, self.outsider):
+        # A kid can see this family event, so "no access" (403, #192); people
+        # outside the family get "not found", which hides that it exists.
+        for user, status in (
+            (self.kid, 403),
+            (self.pending, 404),
+            (self.outsider, 404),
+        ):
             with self.subTest(user=user):
                 self.client.force_login(user)
-                self.assertEqual(self.client.get(self.url).status_code, 404)
+                self.assertEqual(self.client.get(self.url).status_code, status)
                 self.assertEqual(
-                    self.client.post(self.url, {"action": "delete"}).status_code, 404
+                    self.client.post(self.url, {"action": "delete"}).status_code,
+                    status,
                 )
                 self.assertEventExists()
 
@@ -266,3 +276,48 @@ class EventDeletionTests(TestCase):
             self.client.post(self.url, {"action": "delete"}).status_code, 404
         )
         self.assertEqual(self.client.get(self.url).status_code, 404)
+
+    def test_deleted_event_headers_markers_and_direct_access_after_deletion(self):
+        edit_url = reverse("events:edit", args=[self.event.pk])
+        # Authenticated event pages send private, no-store to prevent stale caching.
+        for page_url in (self.detail_url, edit_url, self.url):
+            page = self.client.get(page_url)
+            self.assertEqual(page.status_code, 200)
+            self.assertEqual(
+                set(page["Cache-Control"].split(", ")), {"private", "no-store"}
+            )
+            self.assertContains(page, f'data-event-resource="{self.event.pk}"')
+            self.assertContains(page, "data-event-schedule-url=")
+
+        # Deletion emits the one-time deleted-event marker on the schedule page.
+        res = self.client.post(self.url, {"action": "delete"}, follow=True)
+        self.assertContains(res, f'data-deleted-event="{self.event.pk}"')
+        # Refreshing schedule does not re-emit the one-time marker.
+        refreshed_schedule = self.client.get(
+            self.schedule_url,
+            {"date": "2026-11-05", "view": "day", "timezone": "America/New_York"},
+        )
+        self.assertNotContains(refreshed_schedule, "data-deleted-event=")
+
+        # Direct access or refresh on detail, edit, and delete returns 404.
+        for url in (self.detail_url, edit_url, self.url):
+            gone = self.client.get(url)
+            self.assertEqual(gone.status_code, 404)
+            self.assertNotContains(gone, "Family dinner", status_code=404)
+
+    def test_browser_back_and_bfcache_js_handling(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node is not installed")
+        test_file = Path(__file__).with_name("test_deleted_event_back.cjs")
+        result = subprocess.run(
+            [node, "--test", str(test_file)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(
+            result.returncode,
+            0,
+            msg=f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}",
+        )
