@@ -378,17 +378,18 @@ class SecurityEventLoggingTests(LogBase):
 
     def test_poc_LOG_011_cross_household_membership_403_is_logged(self):
         """GAP4-LOG-011 / V16.3.2: another admin opening this family's member page
-        gets 403; log who asked for which workspace."""
+        gets 404, the same as a missing workspace (#212); log who asked for which
+        workspace."""
         client = self.client_for(self.admin_b)
         with capture() as cap:
             r = client.get(reverse("accounts:manage_members", args=[self.ws.pk]))
-        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.status_code, 404)
         self.assertLogged(
             cap,
-            what=r"forbidden|denied|permission|refus|403",
+            what=r"not found|denied|forbidden|refus|40[34]",
             who=[self.admin_b.username, str(self.admin_b.pk)],
             where=[str(self.ws.pk)],
-            label="cross-household members 403",
+            label="cross-household members 404",
         )
 
     def test_poc_LOG_012_kid_on_parent_only_route_is_logged(self):

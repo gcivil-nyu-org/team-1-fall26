@@ -4,6 +4,7 @@ from django.core import mail
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from syncmily.ratelimit import IP_LIMITS
 
@@ -390,8 +391,16 @@ class ErrorPageTests(TestCase):
         self.assertTemplateUsed(response, "404.html")
 
     def test_403_uses_the_styled_page(self):
+        # An in-family non-admin gets 403; outsiders get 404 (#212).
         admin, workspace = make_family()
         other = User.objects.create_user(username="other", password=PASSWORD)
+        Membership.objects.create(
+            workspace=workspace,
+            user=other,
+            role=Membership.Role.PARENT,
+            invited_by=admin,
+            accepted_at=timezone.now(),
+        )
         self.client.force_login(other)
         response = self.client.get(
             reverse("accounts:workspace_detail", kwargs={"workspace_id": workspace.id})

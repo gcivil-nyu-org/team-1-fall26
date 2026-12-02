@@ -39,6 +39,10 @@
         const pickupSelect = form.querySelector(
             'select[name="pickup_driver"]'
         );
+        const timezoneInput = form.querySelector('input[name="timezone"]');
+        const tentativeCheckbox = form.querySelector('input[name="is_tentative"]');
+        const reviewPanel = form.querySelector("[data-event-review]");
+        const reviewNotice = form.querySelector("[data-review-notice]");
 
         const whoPick = form.querySelector(".who-pick");
         const whoToggle = form.querySelector("[data-who-toggle]");
@@ -271,12 +275,373 @@
             }
         });
 
+        const WEEKDAYS = [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday",
+        ];
+        const SHORT_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        const MONTHS = [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December",
+        ];
+        const SHORT_MONTHS = [
+            "Jan",
+            "Feb",
+            "Mar",
+            "Apr",
+            "May",
+            "Jun",
+            "Jul",
+            "Aug",
+            "Sep",
+            "Oct",
+            "Nov",
+            "Dec",
+        ];
+
+        function parseIsoDate(value) {
+            const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec((value || "").trim());
+            if (!match) return null;
+            const year = parseInt(match[1], 10);
+            const month = parseInt(match[2], 10);
+            const day = parseInt(match[3], 10);
+            const dt = new Date(Date.UTC(year, month - 1, day));
+            if (
+                dt.getUTCFullYear() !== year ||
+                dt.getUTCMonth() !== month - 1 ||
+                dt.getUTCDate() !== day
+            ) {
+                return null;
+            }
+            return dt;
+        }
+
+        function addDaysIso(isoDate, days) {
+            const dt = parseIsoDate(isoDate);
+            if (!dt) return "";
+            const next = new Date(dt.getTime() + days * 86400000);
+            const y = String(next.getUTCFullYear()).padStart(4, "0");
+            const m = String(next.getUTCMonth() + 1).padStart(2, "0");
+            const d = String(next.getUTCDate()).padStart(2, "0");
+            return `${y}-${m}-${d}`;
+        }
+
+        function formatLongDate(dt) {
+            return (
+                `${WEEKDAYS[dt.getUTCDay()]} ` +
+                `${dt.getUTCDate()} ${MONTHS[dt.getUTCMonth()]}`
+            );
+        }
+
+        function formatShortDate(dt) {
+            return (
+                `${SHORT_WEEKDAYS[dt.getUTCDay()]} ` +
+                `${dt.getUTCDate()} ${SHORT_MONTHS[dt.getUTCMonth()]}`
+            );
+        }
+
+        function parseHhMm(value) {
+            const match = /^(\d{1,2}):(\d{2})/.exec((value || "").trim());
+            if (!match) return null;
+            const hour = parseInt(match[1], 10);
+            const minute = parseInt(match[2], 10);
+            if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+            return {
+                hour,
+                minute,
+                hhmm: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`,
+            };
+        }
+
+        function formatClockText(parsed) {
+            const use24 = document.documentElement.dataset.clock === "24";
+            const mm = String(parsed.minute).padStart(2, "0");
+            if (use24) {
+                return `${String(parsed.hour).padStart(2, "0")}:${mm}`;
+            }
+            const suffix = parsed.hour < 12 ? "AM" : "PM";
+            return `${parsed.hour % 12 || 12}:${mm} ${suffix}`;
+        }
+
+        function makeTimeElement(parsed) {
+            const el = document.createElement("time");
+            el.setAttribute("data-clock", parsed.hhmm);
+            el.textContent = formatClockText(parsed);
+            return el;
+        }
+
+        function selectedOptionText(select) {
+            if (!select || !select.options) return "";
+            const opts = Array.prototype.slice.call(select.options);
+            const byVal = opts.find((opt) => opt.value === select.value);
+            if (byVal) return (byVal.text || byVal.textContent || "").trim();
+            const byIndex =
+                select.selectedIndex >= 0 ? opts[select.selectedIndex] : null;
+            return byIndex
+                ? (byIndex.text || byIndex.textContent || "").trim()
+                : "";
+        }
+
+        function participantNamesById() {
+            const names = new Map();
+            if (!whoPick) return names;
+            whoPick
+                .querySelectorAll('input[name="participants"]')
+                .forEach((checkbox) => {
+                    const label = checkbox.closest("label");
+                    const span = label
+                        ? label.querySelector('[translate="no"]')
+                        : null;
+                    if (span) {
+                        names.set(checkbox.value, span.textContent.trim());
+                    }
+                });
+            return names;
+        }
+
+        function selectedParticipantNames() {
+            if (!whoPick) return [];
+            const names = [];
+            whoPick
+                .querySelectorAll('input[name="participants"]:checked')
+                .forEach((checkbox) => {
+                    const label = checkbox.closest("label");
+                    const span = label
+                        ? label.querySelector('[translate="no"]')
+                        : null;
+                    if (span) names.push(span.textContent.trim());
+                });
+            return names;
+        }
+
+        function driverDisplayName(select, memberNames) {
+            if (!select || !select.value) return "Not assigned";
+            if (memberNames.has(select.value)) {
+                return memberNames.get(select.value);
+            }
+            return selectedOptionText(select) || "Not assigned";
+        }
+
+        function travelSnapshot() {
+            const participantIds = whoPick
+                ? Array.prototype.map.call(
+                      whoPick.querySelectorAll('input[name="participants"]:checked'),
+                      (cb) => cb.value
+                  )
+                : [];
+            return JSON.stringify({
+                date: dateInput ? dateInput.value.trim() : "",
+                start: startTimeInput ? startTimeInput.value.trim() : "",
+                end: endTimeInput ? endTimeInput.value.trim() : "",
+                endDate:
+                    endDateInput && (!toggleEndDate || toggleEndDate.checked)
+                        ? endDateInput.value.trim()
+                        : "",
+                tz: timezoneInput ? timezoneInput.value.trim() : "",
+                loc: locationInput ? locationInput.value.trim() : "",
+                mode: transportSelect ? transportSelect.value : "",
+                participants: participantIds,
+            });
+        }
+
+        function formSnapshot() {
+            return JSON.stringify({
+                travel: travelSnapshot(),
+                title: titleInput ? titleInput.value.trim() : "",
+                ride: Boolean(rideCheckbox && rideCheckbox.checked),
+                dropoff: dropoffSelect ? dropoffSelect.value : "",
+                pickup: pickupSelect ? pickupSelect.value : "",
+                tentative: Boolean(tentativeCheckbox && tentativeCheckbox.checked),
+            });
+        }
+
+        const initialPromptEl = reviewPanel
+            ? reviewPanel.querySelector("[data-review-prompt]")
+            : null;
+        const initialPromptText = initialPromptEl
+            ? initialPromptEl.textContent
+            : "";
+        const initialFormSnapshot = reviewPanel ? formSnapshot() : "";
+        const initialTravelSnapshot = reviewPanel ? travelSnapshot() : "";
+
+        function syncReviewPanel(notify) {
+            if (!reviewPanel) return;
+
+            const titleEl = reviewPanel.querySelector("[data-review-title]");
+            const whenEl = reviewPanel.querySelector("[data-review-when]");
+            const participantsEl = reviewPanel.querySelector(
+                "[data-review-participants]"
+            );
+            const whereEl = reviewPanel.querySelector("[data-review-where]");
+            const driversEl = reviewPanel.querySelector("[data-review-drivers]");
+            const statusEl = reviewPanel.querySelector(
+                "[data-review-status-label]"
+            );
+            const promptEl = reviewPanel.querySelector("[data-review-prompt]");
+            const travelStaleEl = reviewPanel.querySelector(
+                "[data-review-travel-stale]"
+            );
+            const travelListEl = reviewPanel.querySelector(
+                "[data-review-travel-list]"
+            );
+
+            const dirty = formSnapshot() !== initialFormSnapshot;
+            const travelDirty = travelSnapshot() !== initialTravelSnapshot;
+
+            if (titleEl) {
+                titleEl.textContent =
+                    (titleInput && titleInput.value.trim()) || "Untitled event";
+            }
+
+            if (whenEl) {
+                const dateVal = dateInput ? dateInput.value.trim() : "";
+                const startParsed = parseHhMm(
+                    startTimeInput ? startTimeInput.value : ""
+                );
+                const endParsed = parseHhMm(
+                    endTimeInput ? endTimeInput.value : ""
+                );
+                const startDateObj = parseIsoDate(dateVal);
+                const tzName =
+                    (timezoneInput && timezoneInput.value.trim()) ||
+                    reviewPanel.dataset.timezone ||
+                    "";
+                const rawEndDate =
+                    endDateInput && (!toggleEndDate || toggleEndDate.checked)
+                        ? endDateInput.value.trim()
+                        : "";
+
+                if (startDateObj && startParsed && endParsed) {
+                    const effectiveEndIso =
+                        rawEndDate ||
+                        (endParsed.hhmm < startParsed.hhmm
+                            ? addDaysIso(dateVal, 1)
+                            : dateVal);
+                    const endDateObj = parseIsoDate(effectiveEndIso);
+                    const parts = [
+                        `${formatLongDate(startDateObj)}, `,
+                        makeTimeElement(startParsed),
+                        " to ",
+                    ];
+                    if (endDateObj && effectiveEndIso !== dateVal) {
+                        parts.push(`${formatShortDate(endDateObj)}, `);
+                    }
+                    parts.push(makeTimeElement(endParsed));
+                    if (tzName) parts.push(` (${tzName})`);
+                    whenEl.replaceChildren.apply(whenEl, parts);
+                    if (window.syncmilyClocks) window.syncmilyClocks(whenEl);
+                } else {
+                    const datePart = startDateObj
+                        ? formatLongDate(startDateObj)
+                        : "Date not set";
+                    const startPart = startParsed
+                        ? formatClockText(startParsed)
+                        : "start time not set";
+                    const endPart = endParsed
+                        ? formatClockText(endParsed)
+                        : "end time not set";
+                    const tzPart = tzName ? ` (${tzName})` : "";
+                    whenEl.textContent =
+                        `${datePart}, ${startPart} to ${endPart}${tzPart}`;
+                }
+            }
+
+            if (participantsEl) {
+                const names = selectedParticipantNames();
+                participantsEl.textContent =
+                    names.length > 0 ? names.join(", ") : "Whole family";
+            }
+
+            if (whereEl) {
+                const locVal = locationInput ? locationInput.value.trim() : "";
+                if (locVal) {
+                    const modeText = selectedOptionText(transportSelect).toLowerCase();
+                    whereEl.textContent = modeText
+                        ? `${locVal}, ${modeText}`
+                        : locVal;
+                } else {
+                    whereEl.textContent = "No place set";
+                }
+            }
+
+            if (driversEl) {
+                if (rideCheckbox && rideCheckbox.checked) {
+                    const memberNames = participantNamesById();
+                    const dropoffName = driverDisplayName(
+                        dropoffSelect,
+                        memberNames
+                    );
+                    const pickupName = driverDisplayName(
+                        pickupSelect,
+                        memberNames
+                    );
+                    driversEl.textContent =
+                        `Drop-off: ${dropoffName} · Pickup: ${pickupName}`;
+                } else {
+                    driversEl.textContent = "No transportation requested";
+                }
+            }
+
+            if (statusEl) {
+                statusEl.textContent =
+                    tentativeCheckbox && tentativeCheckbox.checked
+                        ? "Not confirmed yet"
+                        : "Confirmed";
+            }
+
+            if (travelStaleEl) travelStaleEl.hidden = !travelDirty;
+            if (travelListEl) travelListEl.hidden = travelDirty;
+
+            if (promptEl) {
+                if (dirty) {
+                    const isEdit = reviewPanel.dataset.isEdit === "true";
+                    promptEl.textContent = isEdit
+                        ? "Updated to match your edits. Save your changes, or click Check details to re-verify."
+                        : "Updated to match your edits. Add it, or click Check details to re-verify.";
+                } else {
+                    promptEl.textContent = initialPromptText;
+                }
+            }
+
+            if (notify && dirty && reviewNotice) {
+                reviewNotice.textContent = "Review updated to match your edits.";
+            }
+        }
+
+        if (reviewPanel) {
+            const onFieldChange = () => syncReviewPanel(true);
+            form.addEventListener("input", onFieldChange);
+            form.addEventListener("change", onFieldChange);
+            window.addEventListener("pageshow", () => {
+                if (form.isConnected !== false) syncReviewPanel(false);
+            });
+            document.addEventListener("syncmily:clock", () => {
+                if (form.isConnected !== false) syncReviewPanel(false);
+            });
+        }
+
         // Initialize state on load
         updateTimesVisibility();
         updateEndDateVisibility();
         updateLocationDetailsVisibility();
         updateDriversVisibility();
         updateWhoSummary();
+        syncReviewPanel(false);
     }
 
     function initializeAllForms() {

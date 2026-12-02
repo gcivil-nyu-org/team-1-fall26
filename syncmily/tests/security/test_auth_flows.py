@@ -794,9 +794,11 @@ class AuthControls(AuthBase):
         client.post(remove)
         self.assertTrue(Membership.objects.filter(pk=theirs.pk).exists())
         foreign = reverse("accounts:manage_members", args=[other_ws.pk])
+        # Another family's workspace answers 404, like a missing one (#212).
         self.assertEqual(
-            client.post(foreign, {"email": "a@b.test", "role": "kid"}).status_code, 403
+            client.post(foreign, {"email": "a@b.test", "role": "kid"}).status_code, 404
         )
+        self.assertFalse(Membership.objects.filter(user__email="a@b.test").exists())
 
     @override_settings(**GOOGLE_ON)
     def test_cov_google_state_pkce_replay_unverified_and_no_email_link(self):

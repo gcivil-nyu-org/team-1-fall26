@@ -3,7 +3,7 @@
 {% block title %}Delete event | Syncmily{% endblock %}
 {% block content %}
 {% timezone timezone_name %}
-    <section class="panel narrow" aria-labelledby="delete-heading">
+    <section class="panel narrow" aria-labelledby="delete-heading" data-event-resource="{{ event.pk }}" data-event-schedule-url="{{ event_schedule_url }}">
         <h1 id="delete-heading" data-sheet-hide>Delete event?</h1>
         {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
         <p>Permanently delete <strong>{{ event.title }}</strong> from {{ event.workspace.name }}’s schedule?</p>
