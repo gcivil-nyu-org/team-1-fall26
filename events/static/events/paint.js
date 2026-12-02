@@ -638,4 +638,60 @@
             }
         }
     });
+
+    // ---- Back button after a create form (#213). The browser can show pages again from
+    // its back/forward cache even with no-store, so Back from a new checklist showed the
+    // form already sent, and then a list without the new checklist. A form marked
+    // data-once-form="<url>" that was sent in this tab is swapped for that url when Back
+    // or Forward reaches it; a page marked data-fresh-on-back reloads when it comes
+    // back from the cache. ----
+    ready(function () {
+        function cameBack(event) {
+            if (event && event.persisted) return true;
+            try {
+                var nav = window.performance.getEntriesByType("navigation");
+                return Boolean(nav && nav[0] && nav[0].type === "back_forward");
+            } catch (e) { return false; }
+        }
+        function store() {
+            try { return window.sessionStorage; } catch (e) { return null; }
+        }
+
+        var form = document.querySelector("form[data-once-form]");
+        if (form && !(form.closest && form.closest("#sheet-body"))) {
+            var key = "syncmily:sent:" + window.location.pathname;
+            var leave = function (event) {
+                var s = store();
+                if (!s) return;
+                if (!cameBack(event)) {
+                    s.removeItem(key);
+                } else if (s.getItem(key)) {
+                    s.removeItem(key);
+                    // replace, not href: the sent form must leave the history. Only a
+                    // same-origin page, like the server-rendered list url.
+                    var target;
+                    try {
+                        target = new URL(form.getAttribute("data-once-form"), window.location.origin);
+                    } catch (e) { return; }
+                    if (target.origin === window.location.origin) {
+                        window.location.replace(target.href);
+                    }
+                }
+            };
+            leave(null);
+            window.addEventListener("pageshow", function (event) {
+                if (event.persisted) leave(event);
+            });
+            form.addEventListener("submit", function () {
+                var s = store();
+                if (s) s.setItem(key, "1");
+            });
+        }
+
+        if (document.querySelector("[data-fresh-on-back]")) {
+            window.addEventListener("pageshow", function (event) {
+                if (event.persisted) window.location.reload();
+            });
+        }
+    });
 })();

@@ -573,7 +573,9 @@ class StoredMarkupRendersInert(HardBase):
         """Every JS write of HTML, URL or script is on an allowlist. trip.js takes the
         server-rendered, escaped fragment; liquid_glass.js builds a static template from
         numbers and canvas data URLs; interface.js/paint.js parse server pages, drop
-        <script>, and only follow same-origin links."""
+        <script>, and only follow same-origin links. paint.js's location.replace swaps a
+        create form already sent for the server-rendered, same-origin list url (#213).
+        """
         sinks = re.compile(
             r"\.innerHTML\s*=|innerHTML:|insertAdjacentHTML|outerHTML|document\.write|\beval\(|"
             r"new Function|setAttribute\(\s*[\"'](?:on|style|srcdoc)|\.srcdoc|createContextualFragment|"
@@ -599,6 +601,7 @@ class StoredMarkupRendersInert(HardBase):
             "paint.js:.href =",
             "paint.js:location.assign",
             "paint.js:location.href",
+            "paint.js:location.replace",
             "interface.js:.href =",
             "interface.js:location.assign",
             "interface.js:location.href",

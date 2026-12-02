@@ -7,7 +7,7 @@
     </div>
     <div class="layout-form">
     <section class="panel">
-        <form method="post">
+        <form method="post"{% if not editing %} data-once-form="{% url 'checklists:list' workspace.pk %}"{% endif %}>
             {% csrf_token %}
             {% if form.submission_token %}{{ form.submission_token }}{% endif %}
             {% if form.version %}{{ form.version }}{% endif %}
