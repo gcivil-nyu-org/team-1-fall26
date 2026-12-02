@@ -1,6 +1,8 @@
 import hashlib
 import logging
 from datetime import timedelta
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.contrib import messages
@@ -35,6 +37,7 @@ from calendars import google
 from calendars.models import CalendarConnection
 from events.access import family_events, family_workspaces
 from events.briefing import build_family_briefing, build_kid_briefing
+from events.forms import EventScheduleForm
 from events.timeline import editable_members, family_members
 from events.flags import build_week_flags
 from events.week import build_today_rail, build_week, local_day_bounds, week_start_for
@@ -227,32 +230,61 @@ def dashboard(request):
         ),
     }
     is_kid = family["role"] == Membership.Role.KID
+    default_tz = timezone.get_current_timezone_name()
+    try:
+        explicit_tz = Params(request.GET).timezone("timezone", default="")
+    except BadRequest:
+        explicit_tz = ""
+    timezone_name = explicit_tz or default_tz
+    tz = ZoneInfo(timezone_name)
+    tz_query = urlencode({"timezone": timezone_name}) if explicit_tz else ""
     context.update(
         _week_context(
             request,
             workspace,
             weekends=is_kid or show_weekends(request),
             flags=not is_kid,
+            tz=tz,
         )
     )
+    nav_date = context["today"] if context["is_this_week"] else context["week_start"]
+    context.update(
+        timezone_name=timezone_name,
+        timezone_query=tz_query,
+        create_query=(
+            urlencode({"date": nav_date, "timezone": timezone_name})
+            if explicit_tz
+            else ""
+        ),
+        schedule_form=EventScheduleForm(
+            initial={"view": "week", "timezone": timezone_name, "date": nav_date},
+            auto_id="date_menu_%s",
+        ),
+    )
+    prev_suffix = f"&{tz_query}" if tz_query else ""
     context["period_nav"] = period_nav(
         request,
         view="week",
         # This week opens Day, Month and List on today, not on its Monday.
-        date=context["today"] if context["is_this_week"] else context["week_start"],
+        date=nav_date,
         start=context["week_start"],
         last=context["week_last"],
         workspace=workspace,
-        previous_url=f"?week={context['previous_week']}",
-        next_url=f"?week={context['next_week']}",
-        today_url=reverse("accounts:dashboard"),
+        timezone_name=timezone_name if explicit_tz else "",
+        previous_url=f"?week={context['previous_week']}{prev_suffix}",
+        next_url=f"?week={context['next_week']}{prev_suffix}",
+        today_url=(
+            f"{reverse('accounts:dashboard')}?{tz_query}"
+            if tz_query
+            else reverse("accounts:dashboard")
+        ),
         is_current=context["is_this_week"],
         weekends_toggle=not is_kid,
     )
     # Kids page through their own week only, so they get Today and the arrows, no menu.
     context["kid_nav"] = {**context["period_nav"], "links": []}
     if is_kid:
-        context.update(_kid_context(request, context))
+        context.update(_kid_context(request, context, tz))
         return render(request, "accounts/kid_dashboard.html", context)
     context.update(
         me_row=next(
@@ -263,12 +295,12 @@ def dashboard(request):
             ),
             None,
         ),
-        briefing=_day_briefing(request, workspace, build_family_briefing),
+        briefing=_day_briefing(request, workspace, build_family_briefing, tz),
     )
     return render(request, "accounts/parent_dashboard.html", context)
 
 
-def _kid_context(request, context):
+def _kid_context(request, context, tz=None):
     """The kid's own row of the week, today and tomorrow, and the plans coming up that
     include them.
     """
@@ -294,21 +326,22 @@ def _kid_context(request, context):
         "tomorrow_chip": chips.get(today + timedelta(days=1)),
         "kid_upcoming": upcoming,
         "family": family_members([context["workspace"]]),
-        "briefing": _day_briefing(request, context["workspace"], build_kid_briefing),
+        "briefing": _day_briefing(
+            request, context["workspace"], build_kid_briefing, tz
+        ),
     }
 
 
-def _day_briefing(request, workspace, build):
+def _day_briefing(request, workspace, build, tz=None):
     """The "Your day" pop-up, opened by itself on the first visit of each local day."""
-    briefing = build(
-        request.user, workspace, timezone.now(), timezone.get_current_timezone()
-    )
+    tz = tz or timezone.get_current_timezone()
+    briefing = build(request.user, workspace, timezone.now(), tz)
     seen_on = (
         BriefingSeen.objects.filter(user=request.user)
         .values_list("seen_on", flat=True)
         .first()
     )
-    briefing["auto_open"] = seen_on != timezone.localdate()
+    briefing["auto_open"] = seen_on != timezone.localdate(timezone=tz)
     return briefing
 
 
@@ -326,13 +359,13 @@ def day_seen(request):
     return redirect("accounts:dashboard")
 
 
-def _week_context(request, workspace, weekends=True, flags=False):
+def _week_context(request, workspace, weekends=True, flags=False, tz=None):
     """The paint-chip week for one family: ?week=YYYY-MM-DD picks the week, default this
     one. Parents also get the week's flags (open rides, double-bookings), worked out
     from the same events.
     """
-    tz = timezone.get_current_timezone()
-    today = timezone.localdate()
+    tz = tz or timezone.get_current_timezone()
+    today = timezone.localdate(timezone=tz)
     try:
         chosen = Params(request.GET).date("week", default=today)
     except BadRequest:

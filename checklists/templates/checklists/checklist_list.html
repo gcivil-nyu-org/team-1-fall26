@@ -14,7 +14,7 @@
             <a class="card-link" href="{% url 'checklists:detail' checklist.pk %}"{% if checklist.member %} data-hue="{{ checklist.member.hue }}"{% if checklist.member.custom_color %} style="--hue: {{ checklist.member.custom_color }}"{% endif %}{% endif %}>
                 <span>
                     <b>{{ checklist.title }}</b>
-                    <small>{% if checklist.event %}For {{ checklist.event.title }}, {{ checklist.event.starts_at|date:"D j M" }}{% else %}Not linked to an event{% endif %}</small>
+                    {% if checklist.event %}<small>For {{ checklist.event.title }}, {{ checklist.event.starts_at|date:"D j M" }}</small>{% elif not checklist.event_hidden %}<small>Not linked to an event</small>{% endif %}
                 </span>
                 {% if checklist.total_items %}
                     {% widthratio checklist.completed_items checklist.total_items 100 as pct %}
