@@ -430,3 +430,19 @@ class ChecklistTests(TestCase):
         item.refresh_from_db()
         self.assertEqual(item.description, "Important task")
         self.assertTrue(Checklist.objects.filter(pk=checklist.pk).exists())
+
+    def test_back_button_hooks_on_create_form_and_list(self):
+        """#213: the create form is marked so Back after creating goes to a fresh
+        list, and the list reloads when the browser shows it from its cache."""
+        list_url = reverse("checklists:list", args=[self.workspace.pk])
+        response = self.client.get(
+            reverse("checklists:create", args=[self.workspace.pk])
+        )
+        self.assertContains(response, f'data-once-form="{list_url}"')
+        self.assertContains(self.client.get(list_url), "data-fresh-on-back")
+
+        checklist = Checklist.objects.create(
+            title="Packing", workspace=self.workspace, created_by=self.parent
+        )
+        response = self.client.get(reverse("checklists:edit", args=[checklist.pk]))
+        self.assertNotContains(response, "data-once-form")
