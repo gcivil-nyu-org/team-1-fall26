@@ -128,7 +128,8 @@ class WriteRateLimitMiddleware:
 class ContentSecurityPolicyMiddleware:
     """Put settings.CSP_POLICY on every response that lacks one, so a response that
     skips nginx still carries it. Behind nginx, nginx owns the header and hides this
-    copy (proxy_hide_header in 03_https.sh); the guard test keeps the two policies equal."""
+    copy (proxy_hide_header in 03_https.sh); a guard test keeps both policies equal.
+    """
 
     def __init__(self, get_response):
         self.get_response = get_response
