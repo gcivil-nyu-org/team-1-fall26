@@ -637,3 +637,34 @@ class EventEditingViewTests(TestCase):
         url = reverse("events:edit", args=[self.event.pk + 100])
         self.assertEqual(self.client.get(url).status_code, 404)
         self.assertEqual(self.client.put(self.url).status_code, 405)
+
+    def test_saving_with_nobody_picked_makes_a_hidden_plan_whole_family(self):
+        """#210: a plan hidden when its only person left the family becomes
+        whole-family again when a parent saves it with nobody picked."""
+        self.event.participants.clear()
+        Event.objects.filter(pk=self.event.pk).update(private_after_removal=True)
+
+        form_page = self.client.get(self.url)
+        self.assertContains(form_page, "data-private-after-removal")
+
+        data = {**self.data}
+        del data["participants"]
+        response = self.client.post(self.url, data)
+        self.assertEqual(response.status_code, 302)
+        self.event.refresh_from_db()
+        self.assertFalse(self.event.private_after_removal)
+        self.assertNotContains(self.client.get(self.url), "data-private-after-removal")
+
+        self.client.force_login(self.kid)
+        self.assertEqual(self.client.get(self.detail_url).status_code, 200)
+
+    def test_moving_the_time_alone_keeps_a_hidden_plan_hidden(self):
+        """Only a full edit save clears the flag, not the quick time change."""
+        self.event.participants.clear()
+        Event.objects.filter(pk=self.event.pk).update(private_after_removal=True)
+        self.client.post(
+            reverse("events:change_time", args=[self.event.pk]),
+            {"start": "2026-11-06T18:00", "end": "2026-11-06T19:00"},
+        )
+        self.event.refresh_from_db()
+        self.assertTrue(self.event.private_after_removal)
