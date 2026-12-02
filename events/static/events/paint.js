@@ -667,7 +667,15 @@
                     s.removeItem(key);
                 } else if (s.getItem(key)) {
                     s.removeItem(key);
-                    window.location.replace(form.getAttribute("data-once-form"));
+                    // replace, not href: the sent form must leave the history. Only a
+                    // same-origin page, like the server-rendered list url.
+                    var target;
+                    try {
+                        target = new URL(form.getAttribute("data-once-form"), window.location.origin);
+                    } catch (e) { return; }
+                    if (target.origin === window.location.origin) {
+                        window.location.replace(target.href);
+                    }
                 }
             };
             leave(null);
