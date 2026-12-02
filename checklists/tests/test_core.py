@@ -255,13 +255,13 @@ class ChecklistTests(TestCase):
             reverse("checklists:create", args=[self.workspace.pk]),
             {"title": "Unauthorized", "event": ""},
         )
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 403)
 
         response = self.client.post(
             reverse("checklists:edit", args=[checklist.pk]),
             {"title": "Changed", "event": ""},
         )
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 403)
 
         checklist.refresh_from_db()
         self.assertEqual(checklist.title, "Protected Checklist")
@@ -416,16 +416,16 @@ class ChecklistTests(TestCase):
         self.client.force_login(kid)
 
         response = self.client.post(reverse("checklists:delete", args=[checklist.pk]))
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 403)
 
         response = self.client.post(reverse("checklists:item_delete", args=[item.pk]))
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 403)
 
         response = self.client.post(
             reverse("checklists:item_edit", args=[item.pk]),
             {"description": "Unauthorized edit"},
         )
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 403)
 
         item.refresh_from_db()
         self.assertEqual(item.description, "Important task")

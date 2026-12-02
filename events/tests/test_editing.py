@@ -303,11 +303,19 @@ class EventEditingViewTests(TestCase):
         self.assertEventUnchanged()
 
     def test_children_pending_members_and_outsiders_cannot_edit(self):
-        for user in (self.kid, self.pending, self.outsider):
+        # A kid can see this family event, so "no access" (403, #192); people
+        # outside the family get "not found", which hides that it exists.
+        for user, status in (
+            (self.kid, 403),
+            (self.pending, 404),
+            (self.outsider, 404),
+        ):
             with self.subTest(user=user):
                 self.client.force_login(user)
-                self.assertEqual(self.client.get(self.url).status_code, 404)
-                self.assertEqual(self.client.post(self.url, self.data).status_code, 404)
+                self.assertEqual(self.client.get(self.url).status_code, status)
+                self.assertEqual(
+                    self.client.post(self.url, self.data).status_code, status
+                )
                 self.assertEventUnchanged()
 
     def test_membership_revoked_after_opening_form_prevents_saving(self):

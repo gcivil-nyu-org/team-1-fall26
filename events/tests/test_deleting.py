@@ -148,12 +148,19 @@ class EventDeletionTests(TestCase):
         self.assertEventExists()
 
     def test_children_pending_members_and_outsiders_cannot_delete(self):
-        for user in (self.kid, self.pending, self.outsider):
+        # A kid can see this family event, so "no access" (403, #192); people
+        # outside the family get "not found", which hides that it exists.
+        for user, status in (
+            (self.kid, 403),
+            (self.pending, 404),
+            (self.outsider, 404),
+        ):
             with self.subTest(user=user):
                 self.client.force_login(user)
-                self.assertEqual(self.client.get(self.url).status_code, 404)
+                self.assertEqual(self.client.get(self.url).status_code, status)
                 self.assertEqual(
-                    self.client.post(self.url, {"action": "delete"}).status_code, 404
+                    self.client.post(self.url, {"action": "delete"}).status_code,
+                    status,
                 )
                 self.assertEventExists()
 

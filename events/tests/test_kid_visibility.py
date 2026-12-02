@@ -225,3 +225,28 @@ class KidEventVisibilityTests(TestCase):
         self.assertContains(response, "Parents can see all family plans.")
         self.assertContains(response, "Kids see plans they’re included in")
         self.assertNotContains(response, "Everyone in Reyes can see it.")
+
+    def test_parent_only_pages_answer_403_for_a_kid_in_the_family(self):
+        """#192: a kid gets one consistent "no access" (403) on every parent-only
+        page for their own family, like the Members page, not a "not found"."""
+        self.client.force_login(self.kid)
+        for url in (
+            reverse("events:edit", args=[self.family_dinner.pk]),
+            reverse("events:delete", args=[self.family_dinner.pk]),
+            reverse("events:workspace_create", args=[self.workspace.pk]),
+            reverse("checklists:create", args=[self.workspace.pk]),
+            reverse("accounts:manage_members", args=[self.workspace.pk]),
+        ):
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertContains(
+                    response, "doesn’t have access to it", status_code=403
+                )
+
+    def test_parent_only_event_stays_hidden_from_a_kid(self):
+        """An event the kid can't see still answers 404, so it isn't revealed."""
+        self.client.force_login(self.kid)
+        for name in ("events:edit", "events:delete"):
+            with self.subTest(name=name):
+                response = self.client.get(reverse(name, args=[self.parents_only.pk]))
+                self.assertEqual(response.status_code, 404)

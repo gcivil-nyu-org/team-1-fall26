@@ -868,12 +868,12 @@ class FamilyEventTests(TestCase):
         )
         token = self.token()
         self.client.force_login(self.kid)
-        self.assertEqual(self.client.get(self.create_url).status_code, 404)
+        self.assertEqual(self.client.get(self.create_url).status_code, 403)
         self.assertEqual(
             self.client.post(
                 self.create_url, {**self.data, "submission_token": token}
             ).status_code,
-            404,
+            403,
         )
         self.assertFalse(Event.objects.exists())
 
@@ -913,7 +913,7 @@ class FamilyEventTests(TestCase):
         response = self.client.post(
             self.create_url, {**self.data, "submission_token": token}
         )
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 403)
         self.assertFalse(Event.objects.exists())
 
     def test_retry_does_not_change_saved_participants(self):
