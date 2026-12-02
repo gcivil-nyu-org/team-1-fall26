@@ -96,6 +96,7 @@
                     {{ form.end_date }}
                     {{ form.end_date.errors }}
                 </div>
+                {% if form.end_day_shortened %}<label class="check shorten-anyway"><input type="checkbox" name="allow_shorten" value="on"> Yes, shorten this plan</label>{% endif %}
             </div>
         </div>
 
