@@ -102,6 +102,9 @@
         {% if workspace %}
             <fieldset class="who-pick" aria-describedby="who-help">
                 <legend id="participants-heading">Who’s going</legend>
+                {% if event.private_after_removal %}
+                    <p class="span" data-private-after-removal>Only parents see this plan now, because the person going left the family. Saving with nobody picked makes it a whole-family plan; pick people to keep it to them.</p>
+                {% endif %}
                 <div class="who-summary" data-who-summary>
                     <div class="who-chips" data-who-chips>
                         <span class="pill whole-family-pill" data-who-empty>Whole family</span>

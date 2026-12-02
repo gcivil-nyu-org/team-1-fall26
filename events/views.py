@@ -401,8 +401,13 @@ def edit_event(request, pk):
                         enforce_quota(
                             event.workspace, "events_per_day", day=day, tz=zone
                         )
+                    # The parent has now said who the plan is for, so a plan hidden
+                    # when its only person left the family follows the list again:
+                    # nobody picked means whole family (#210).
+                    event_details.private_after_removal = False
                     event_details.save(
                         update_fields=[
+                            "private_after_removal",
                             "title",
                             "starts_at",
                             "ends_at",
