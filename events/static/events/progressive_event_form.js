@@ -133,9 +133,20 @@
             if (!toggleEndDate || !endDateField) return;
             if (toggleEndDate.checked) {
                 endDateField.hidden = false;
+                // Re-ticking brings back the day that unticking cleared (#219).
+                if (
+                    endDateInput &&
+                    !endDateInput.value &&
+                    endDateInput.dataset.clearedValue
+                ) {
+                    endDateInput.value = endDateInput.dataset.clearedValue;
+                }
             } else {
                 endDateField.hidden = true;
                 if (endDateInput) {
+                    if (endDateInput.value) {
+                        endDateInput.dataset.clearedValue = endDateInput.value;
+                    }
                     endDateInput.value = "";
                 }
             }

@@ -103,6 +103,93 @@ class EventEditingFormTests(TestCase):
 
         self.assertEqual(form["end_date"].value(), date(2026, 11, 6))
 
+    def _multi_day(self, end_day, end_hour):
+        # New York is UTC-5 in November 2026; the plan starts Thu 5 Nov 18:00.
+        self.event.ends_at = datetime(
+            2026, 11, end_day, tzinfo=timezone.utc
+        ) + timedelta(hours=end_hour + 5)
+        self.event.save()
+
+    def test_blank_end_date_does_not_silently_shorten_multi_day_plan(self):
+        # #219: Thu 18:00 -> Sat 20:00, then "Ends on another day" unticked.
+        self._multi_day(7, 20)
+        data = {**self.data, "end_time": "20:00", "end_date": ""}
+
+        form = EventForm(data, instance=self.event, user=self.parent)
+
+        self.assertFalse(form.is_valid())
+        self.assertTrue(form.end_day_shortened)
+        self.assertIn("Sat 7 Nov", form.errors["end_date"][0])
+        self.assertIn("Thu 5 Nov", form.errors["end_date"][0])
+
+    def test_blank_end_date_does_not_quietly_cut_to_next_day(self):
+        # #219: Thu 22:00 -> Sat 08:00 must not become Fri 08:00 unasked.
+        self.event.starts_at = datetime(2026, 11, 6, 3, tzinfo=timezone.utc)
+        self._multi_day(7, 8)
+        data = {**self.data, "start_time": "22:00", "end_time": "08:00", "end_date": ""}
+
+        form = EventForm(data, instance=self.event, user=self.parent)
+
+        self.assertFalse(form.is_valid())
+        self.assertIn("Fri 6 Nov", form.errors["end_date"][0])
+
+    def test_shortening_is_allowed_once_confirmed(self):
+        self._multi_day(7, 20)
+        data = {
+            **self.data,
+            "end_time": "20:00",
+            "end_date": "",
+            "allow_shorten": "on",
+        }
+
+        form = EventForm(data, instance=self.event, user=self.parent)
+
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(
+            form.event.ends_at, datetime(2026, 11, 6, 1, tzinfo=timezone.utc)
+        )
+
+    def test_keeping_the_end_date_still_saves_multi_day_plan(self):
+        self._multi_day(7, 20)
+        data = {**self.data, "end_time": "20:00", "end_date": "2026-11-07"}
+
+        form = EventForm(data, instance=self.event, user=self.parent)
+
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(
+            form.event.ends_at, datetime(2026, 11, 8, 1, tzinfo=timezone.utc)
+        )
+
+    def test_overnight_plan_with_blank_end_date_needs_no_confirmation(self):
+        # Thu 22:00 -> Fri 08:00 stays the same length, so nothing is lost.
+        self.event.starts_at = datetime(2026, 11, 6, 3, tzinfo=timezone.utc)
+        self._multi_day(6, 8)
+        data = {**self.data, "start_time": "22:00", "end_time": "08:00", "end_date": ""}
+
+        form = EventForm(data, instance=self.event, user=self.parent)
+
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertFalse(form.end_day_shortened)
+
+    def test_edit_page_offers_to_shorten_after_refusal(self):
+        self._multi_day(7, 20)
+        client = Client()
+        client.force_login(self.owner)
+        data = {
+            **self.data,
+            "end_time": "20:00",
+            "end_date": "",
+            "version": self.event.version,
+        }
+
+        response = client.post(reverse("events:edit", args=[self.event.pk]), data)
+
+        self.assertContains(response, 'name="allow_shorten"')
+        self.event.refresh_from_db()
+        self.assertEqual(
+            self.event.ends_at, datetime(2026, 11, 8, 1, tzinfo=timezone.utc)
+        )
+
     def test_unchanged_event_does_not_conflict_with_itself(self):
         form = EventForm(self.data, instance=self.event, user=self.parent)
 
@@ -303,11 +390,19 @@ class EventEditingViewTests(TestCase):
         self.assertEventUnchanged()
 
     def test_children_pending_members_and_outsiders_cannot_edit(self):
-        for user in (self.kid, self.pending, self.outsider):
+        # A kid can see this family event, so "no access" (403, #192); people
+        # outside the family get "not found", which hides that it exists.
+        for user, status in (
+            (self.kid, 403),
+            (self.pending, 404),
+            (self.outsider, 404),
+        ):
             with self.subTest(user=user):
                 self.client.force_login(user)
-                self.assertEqual(self.client.get(self.url).status_code, 404)
-                self.assertEqual(self.client.post(self.url, self.data).status_code, 404)
+                self.assertEqual(self.client.get(self.url).status_code, status)
+                self.assertEqual(
+                    self.client.post(self.url, self.data).status_code, status
+                )
                 self.assertEventUnchanged()
 
     def test_membership_revoked_after_opening_form_prevents_saving(self):
@@ -542,3 +637,34 @@ class EventEditingViewTests(TestCase):
         url = reverse("events:edit", args=[self.event.pk + 100])
         self.assertEqual(self.client.get(url).status_code, 404)
         self.assertEqual(self.client.put(self.url).status_code, 405)
+
+    def test_saving_with_nobody_picked_makes_a_hidden_plan_whole_family(self):
+        """#210: a plan hidden when its only person left the family becomes
+        whole-family again when a parent saves it with nobody picked."""
+        self.event.participants.clear()
+        Event.objects.filter(pk=self.event.pk).update(private_after_removal=True)
+
+        form_page = self.client.get(self.url)
+        self.assertContains(form_page, "data-private-after-removal")
+
+        data = {**self.data}
+        del data["participants"]
+        response = self.client.post(self.url, data)
+        self.assertEqual(response.status_code, 302)
+        self.event.refresh_from_db()
+        self.assertFalse(self.event.private_after_removal)
+        self.assertNotContains(self.client.get(self.url), "data-private-after-removal")
+
+        self.client.force_login(self.kid)
+        self.assertEqual(self.client.get(self.detail_url).status_code, 200)
+
+    def test_moving_the_time_alone_keeps_a_hidden_plan_hidden(self):
+        """Only a full edit save clears the flag, not the quick time change."""
+        self.event.participants.clear()
+        Event.objects.filter(pk=self.event.pk).update(private_after_removal=True)
+        self.client.post(
+            reverse("events:change_time", args=[self.event.pk]),
+            {"start": "2026-11-06T18:00", "end": "2026-11-06T19:00"},
+        )
+        self.event.refresh_from_db()
+        self.assertTrue(self.event.private_after_removal)

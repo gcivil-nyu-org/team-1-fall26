@@ -255,13 +255,13 @@ class ChecklistTests(TestCase):
             reverse("checklists:create", args=[self.workspace.pk]),
             {"title": "Unauthorized", "event": ""},
         )
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 403)
 
         response = self.client.post(
             reverse("checklists:edit", args=[checklist.pk]),
             {"title": "Changed", "event": ""},
         )
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 403)
 
         checklist.refresh_from_db()
         self.assertEqual(checklist.title, "Protected Checklist")
@@ -416,17 +416,33 @@ class ChecklistTests(TestCase):
         self.client.force_login(kid)
 
         response = self.client.post(reverse("checklists:delete", args=[checklist.pk]))
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 403)
 
         response = self.client.post(reverse("checklists:item_delete", args=[item.pk]))
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 403)
 
         response = self.client.post(
             reverse("checklists:item_edit", args=[item.pk]),
             {"description": "Unauthorized edit"},
         )
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 403)
 
         item.refresh_from_db()
         self.assertEqual(item.description, "Important task")
         self.assertTrue(Checklist.objects.filter(pk=checklist.pk).exists())
+
+    def test_back_button_hooks_on_create_form_and_list(self):
+        """#213: the create form is marked so Back after creating goes to a fresh
+        list, and the list reloads when the browser shows it from its cache."""
+        list_url = reverse("checklists:list", args=[self.workspace.pk])
+        response = self.client.get(
+            reverse("checklists:create", args=[self.workspace.pk])
+        )
+        self.assertContains(response, f'data-once-form="{list_url}"')
+        self.assertContains(self.client.get(list_url), "data-fresh-on-back")
+
+        checklist = Checklist.objects.create(
+            title="Packing", workspace=self.workspace, created_by=self.parent
+        )
+        response = self.client.get(reverse("checklists:edit", args=[checklist.pk]))
+        self.assertNotContains(response, "data-once-form")

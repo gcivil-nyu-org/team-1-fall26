@@ -375,6 +375,10 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
     # Shown only after a scheduling conflict: families do double-book on purpose.
     allow_overlap = forms.BooleanField(required=False)
 
+    # Shown only when an edit with a blank end date would shorten a plan that
+    # spans several days (#219).
+    allow_shorten = forms.BooleanField(required=False)
+
     is_tentative = forms.BooleanField(
         label="Not confirmed yet",
         required=False,
@@ -403,6 +407,36 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
 
     def clean_end_date(self):
         return self._clean_bounded_date("end_date")
+
+    def _refuse_silent_shortening(self, event_date, end_day, cleaned_data):
+        """Stop a blank end date from quietly cutting a multi-day plan short (#219).
+
+        Unticking "Ends on another day" clears the end date, and a blank end date
+        means "same day" (or "next day" when the end time is earlier). On an edit
+        that would drop days the plan used to cover, so ask before saving.
+        """
+        if (
+            self.instance is None
+            or cleaned_data.get("end_date") is not None
+            or cleaned_data.get("allow_shorten")
+        ):
+            return
+        zone = ZoneInfo(self.instance.timezone_name)
+        stored_start = localtime_or_utc(self.instance.starts_at, zone).date()
+        stored_end = localtime_or_utc(self.instance.ends_at, zone).date()
+        stored_span = (stored_end - stored_start).days
+        new_span = ((end_day or event_date) - event_date).days
+        if new_span >= stored_span:
+            return
+
+        self.end_day_shortened = True
+        new_end = end_day or event_date
+        self.add_error(
+            "end_date",
+            f"This plan ends on {stored_end:%a} {stored_end.day} {stored_end:%b}. "
+            "Choose the day it ends, or tick the box below to end it on "
+            f"{new_end:%a} {new_end.day} {new_end:%b}.",
+        )
 
     def __init__(self, *args, user=None, workspace=None, instance=None, **kwargs):
         self.instance = instance
@@ -452,6 +486,7 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
         self.fields["participants"].queryset = event_participants(workspace)
 
         self.event = None
+        self.end_day_shortened = False
 
         if instance is None:
             self.fields["submission_token"].initial = signing.dumps(
@@ -489,6 +524,8 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
                 and end_time < start_time
             ):
                 end_day = event_date + timedelta(days=1)
+
+            self._refuse_silent_shortening(event_date, end_day, cleaned_data)
 
             for time_field, timestamp_field, day in (
                 ("start_time", "starts_at", event_date),

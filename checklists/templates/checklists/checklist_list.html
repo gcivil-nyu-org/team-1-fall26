@@ -3,7 +3,7 @@
 {% block title %}Checklists | Syncmily{% endblock %}
 {% block content %}
     {% include 'events/_flashes.html' %}
-    <div class="head">
+    <div class="head" data-fresh-on-back>
         <h1>Checklists</h1>
         <span class="span">{{ workspace.name }}, {{ page.paginator.count }} list{{ page.paginator.count|pluralize }}</span>
         {% if can_manage %}<div class="head-tools"><a class="btn" href="{% url 'checklists:create' workspace.pk %}">New checklist</a></div>{% endif %}

@@ -23,7 +23,7 @@
         <div class="kid-today">
             {% for event in kid_upcoming %}
                 <a class="kid-plan l{% if forloop.first %}3{% else %}2{% endif %}{% if event.is_tentative %} tent{% endif %}" href="{% url 'events:detail' event.pk %}{% if timezone_query %}?{{ timezone_query }}{% endif %}" data-dialog>
-                    <span class="kid-when">{{ event.starts_at|day_label:"l" }}, {{ event.starts_at|clock }}</span>
+                    <span class="kid-when">{{ event.starts_at|day_label:"l j M" }}, {{ event.starts_at|clock }}</span>
                     <b>{{ event.title }}</b>
                     {% if event.is_tentative %}Not sure yet{% elif event.location %}{{ event.location }}{% else %}&nbsp;{% endif %}
                     {% if event.requires_transport %}<small class="kid-ride">{% include "events/_driver_summary.html" %}</small>{% endif %}

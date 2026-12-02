@@ -17,6 +17,7 @@ from chat.tests.ws_refusal import connect_and_check
 from channels.testing import WebsocketCommunicator
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import connection
 from django.db.backends.postgresql.base import DatabaseWrapper
 from django.test import Client, TransactionTestCase, override_settings
 from django.utils import timezone
@@ -120,8 +121,21 @@ def count_db_work():
         yield counts
 
 
+def _call_then_release_connection(fn, *args):
+    # The worker thread gets its own pooled connection. Hand it back when done, or
+    # it stays checked out after the test, the pool cannot close it, and dropping
+    # the test database at the end of the run fails with "being accessed by other
+    # users".
+    try:
+        return fn(*args)
+    finally:
+        connection.close()
+
+
 async def in_thread(fn, *args):
-    return await asyncio.get_running_loop().run_in_executor(None, fn, *args)
+    return await asyncio.get_running_loop().run_in_executor(
+        None, _call_then_release_connection, fn, *args
+    )
 
 
 class WsBase(TransactionTestCase):
