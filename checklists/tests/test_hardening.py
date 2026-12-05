@@ -59,14 +59,22 @@ class KidPrivacyTests(HardeningBase):
         self.checklist.save()
         self.client.force_login(self.kid)
 
+        item = ChecklistItem.objects.create(
+            checklist=self.checklist, description="Bring bank statements"
+        )
         lst = self.client.get(reverse("checklists:list", args=[self.workspace.pk]))
         detail = self.client.get(reverse("checklists:detail", args=[self.checklist.pk]))
+        toggle = self.client.post(reverse("checklists:item_toggle", args=[item.pk]))
 
         self.assertEqual(lst.status_code, 200)
         self.assertNotContains(lst, "Secret dinner")
-        self.assertNotContains(lst, "Not linked to an event")
-        self.assertNotContains(detail, "Secret dinner")
-        self.assertNotContains(detail, "Not linked to an event")
+        self.assertNotContains(
+            lst, reverse("checklists:detail", args=[self.checklist.pk])
+        )
+        self.assertEqual(detail.status_code, 404)
+        self.assertEqual(toggle.status_code, 404)
+        item.refresh_from_db()
+        self.assertFalse(item.is_completed)
 
         self.client.force_login(self.parent)
         parent_lst = self.client.get(

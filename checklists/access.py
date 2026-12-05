@@ -1,7 +1,9 @@
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import get_object_or_404
 
-from events.access import caregiver_workspace_or_deny, family_workspaces
+from django.db.models import Q
+
+from events.access import caregiver_workspace_or_deny, family_events, family_workspaces
 
 from .models import Checklist
 
@@ -28,11 +30,16 @@ def get_manageable_workspace(user, workspace_id):
     return caregiver_workspace_or_deny(user, workspace_id)
 
 
-def get_viewable_checklist(user, checklist_id):
-    return get_object_or_404(
-        Checklist.objects.filter(workspace__in=accessible_workspaces(user)),
-        pk=checklist_id,
+def viewable_checklists(user):
+    """A list follows its event: a user who cannot see the event cannot see the list."""
+    return Checklist.objects.filter(
+        Q(event__isnull=True) | Q(event__in=family_events(user)),
+        workspace__in=accessible_workspaces(user),
     )
+
+
+def get_viewable_checklist(user, checklist_id):
+    return get_object_or_404(viewable_checklists(user), pk=checklist_id)
 
 
 def get_manageable_checklist(user, checklist_id):
