@@ -109,6 +109,14 @@ class SettingsSyncGuard(SimpleTestCase):
         self.assertIn("report-to csp", settings.CSP_POLICY)
         self.assertIn("Reporting-Endpoints", NGINX_SCRIPT)
 
+    def test_nginx_hides_djangos_copy_of_the_security_headers(self):
+        for name in (
+            "Content-Security-Policy",
+            "Content-Security-Policy-Report-Only",
+            "Reporting-Endpoints",
+        ):
+            self.assertIn(f"proxy_hide_header {name};", NGINX_SCRIPT)
+
     def test_nginx_body_caps_equal_limits_py(self):
         self.assertIn(
             f"client_max_body_size  {limits.NGINX_BODY_CAP_SCAN};", NGINX_SCRIPT
