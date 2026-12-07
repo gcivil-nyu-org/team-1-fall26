@@ -443,15 +443,18 @@ def item_edit(request, item_id):
                         and current.description != form.cleaned_data["description"]
                     ):
                         raise StaleEdit
-                    form.save()
+                    current.description = form.cleaned_data["description"]
+                    current.save(update_fields=["description"])
             except StaleEdit:
                 conflict_message = CONFLICT_MESSAGE
                 item.refresh_from_db()
                 remember_version(request, "item", item.pk, item.version)
-                form = ChecklistItemForm(instance=item)
+                draft = request.POST.copy()
+                draft["version"] = item.version
+                form = ChecklistItemForm(draft, instance=item)
                 status = 409
             else:
-                remember_version(request, "item", item.pk, item.version)
+                remember_version(request, "item", item.pk, current.version)
                 return redirect(
                     "checklists:detail",
                     checklist_id=checklist.pk,
@@ -531,13 +534,11 @@ def item_toggle(request, item_id):
             item.completed_by = None
             item.completed_at = None
 
-        # save() adds one to the version, so an open edit page for this item is stale.
-        item.save(
-            update_fields=[
-                "is_completed",
-                "completed_by",
-                "completed_at",
-            ]
+        # Completion is independent of the description's edit version.
+        ChecklistItem.objects.filter(pk=item.pk).update(
+            is_completed=item.is_completed,
+            completed_by=item.completed_by,
+            completed_at=item.completed_at,
         )
 
     return redirect(
