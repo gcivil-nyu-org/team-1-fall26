@@ -588,6 +588,9 @@ def accept_invite(request, token):
     Confirm an emailed invitation. Confirming happens on POST so that
     email link scanners cannot activate accounts by opening the link.
     """
+    if request.user.is_authenticated:
+        return render(request, "accounts/invite_signed_in.html", status=409)
+
     membership = get_membership_from_token(token)
 
     if membership is None:

@@ -5,7 +5,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core import mail, signing
 from django.core.checks import run_checks
-from django.test import TestCase, override_settings
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from ..models import Membership, Workspace
@@ -112,6 +112,20 @@ class InviteDeliveryTests(TestCase):
         self.assertContains(response, "Copy their invite link")
         self.assertContains(response, f'id="invite-link-{kid.pk}"')
 
+    def test_signed_in_member_cannot_start_or_complete_invite_setup(self):
+        kid = self.invite(email="")
+        url = self.accept_url(make_invite_token(kid))
+        original_session = self.client.session.session_key
+        with patch("accounts.views.get_membership_from_token") as lookup:
+            for response in (self.client.get(url), self.client.post(url)):
+                self.assertContains(response, "private browser window", status_code=409)
+                self.assertNotContains(response, "new_password1", status_code=409)
+        lookup.assert_not_called()
+        self.assertEqual(self.client.session.session_key, original_session)
+        self.assertEqual(self.client.session["_auth_user_id"], str(self.admin.pk))
+        kid.refresh_from_db()
+        self.assertTrue(kid.is_pending)
+
     def test_parent_needs_an_email(self):
         response = self.client.post(self.members_url, {"email": "", "role": "parent"})
 
@@ -133,9 +147,10 @@ class InviteDeliveryTests(TestCase):
         self.client.post(self.resend_url(membership))
 
         membership.refresh_from_db()
-        self.assertEqual(self.client.get(self.accept_url(old_token)).status_code, 400)
+        invitee = Client()
+        self.assertEqual(invitee.get(self.accept_url(old_token)).status_code, 400)
         self.assertEqual(
-            self.client.get(self.accept_url(make_invite_token(membership))).status_code,
+            invitee.get(self.accept_url(make_invite_token(membership))).status_code,
             200,
         )
         self.assertEqual(
@@ -147,9 +162,7 @@ class InviteDeliveryTests(TestCase):
         membership = self.invite()
         legacy_token = signing.dumps({"membership": membership.pk}, salt=INVITE_SALT)
 
-        self.assertEqual(
-            self.client.get(self.accept_url(legacy_token)).status_code, 400
-        )
+        self.assertEqual(Client().get(self.accept_url(legacy_token)).status_code, 400)
 
     def test_only_the_primary_admin_can_resend(self):
         membership = self.invite()
