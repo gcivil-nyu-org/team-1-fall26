@@ -1224,7 +1224,9 @@ class ValueAbuseTests(TestCase):
             "\U0001f1fa\U0001f1f8",
             "Café",
         ):
-            self.assertTrue(self._title_saved(title), repr(title))
+            with self.subTest(title=title):
+                self.assertTrue(self._title_saved(title), repr(title))
+                Event.objects.filter(workspace=self.workspace, title=title).delete()
 
     def test_poc_LOGIC_invisible_only_location_saved(self):
         response = post_event(self.parent, self.workspace, title="Place", location="​​")

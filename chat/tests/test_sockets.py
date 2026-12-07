@@ -192,6 +192,33 @@ class CloseCodeTests(TransactionTestCase):
         )
         self.assertEqual(after["content"], "ok")
 
+    def test_normalized_message_acknowledges_only_its_originating_socket(self):
+        async def run():
+            sending = socket(self.workspace, self.kid)
+            another_tab = socket(self.workspace, self.kid)
+            self.assertTrue((await sending.connect())[0])
+            self.assertTrue((await another_tab.connect())[0])
+            try:
+                await sending.send_json_to(
+                    {
+                        "type": "chat_message",
+                        "content": "Cafe\u0301 tomorrow?",
+                        "request_id": 1,
+                    }
+                )
+                sent = await sending.receive_json_from()
+                other = await another_tab.receive_json_from()
+                return sent, other
+            finally:
+                await sending.disconnect()
+                await another_tab.disconnect()
+
+        sent, other = async_to_sync(run)()
+        self.assertEqual(sent.pop("request_id"), 1)
+        self.assertEqual(sent, other)
+        self.assertEqual(sent["content"], "Café tomorrow?")
+        self.assertEqual(ChatMessage.objects.get().content, "Café tomorrow?")
+
     def test_event_label_is_ignored(self):
         async def run():
             communicator = socket(self.workspace, self.kid)

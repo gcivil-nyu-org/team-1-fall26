@@ -30,7 +30,8 @@
     let reconnectTimer;
     let attempts = 0;
     let intentionallyClosed = false;
-    let pendingText = null;
+    let pending = null;
+    let nextRequestId = 0;
     let offlineTimer;
 
     const historyUrl = `/chat/${workspaceId}/messages/`;
@@ -225,21 +226,25 @@
 
             if (data.type === "chat_message") {
                 appendMessage(data);
-                // The server echoed what we sent, so it is safe to clear the box.
-                if (pendingText !== null && String(data.sender_id) === String(currentUserId)
-                        && data.content === pendingText) {
-                    if (input.value.trim() === pendingText) input.value = "";
-                    priority.checked = false;
-                    pendingText = null;
+                // Only the originating socket receives the send acknowledgement.
+                if (pending && data.request_id === pending.id) {
+                    if (input.value === pending.draft) {
+                        input.value = "";
+                        if (priority.checked === pending.urgent) priority.checked = false;
+                    }
+                    pending = null;
+                    sendButton.disabled = false;
                 }
             } else if (data.type === "error") {
                 // Keep what was typed so nothing is lost.
-                pendingText = null;
+                pending = null;
+                sendButton.disabled = false;
                 error.textContent = data.message;
             }
         };
 
         socket.onclose = function (event) {
+            pending = null;
             input.disabled = true;
             priority.disabled = true;
             sendButton.disabled = true;
@@ -286,17 +291,19 @@
 
         const content = input.value.trim();
 
-        if (!content || !socket || socket.readyState !== WebSocket.OPEN) {
+        if (!content || pending || !socket || socket.readyState !== WebSocket.OPEN) {
             return;
         }
 
         error.textContent = "";
 
-        pendingText = content;
+        pending = {id: ++nextRequestId, draft: input.value, urgent: priority.checked};
+        sendButton.disabled = true;
         socket.send(JSON.stringify({
             type: "chat_message",
             content: content,
-            priority: priority.checked ? "high" : "normal",
+            priority: pending.urgent ? "high" : "normal",
+            request_id: pending.id,
         }));
 
         input.focus();
