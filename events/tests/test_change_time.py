@@ -80,9 +80,26 @@ class ChangeTimeFromEventPageTests(TestCase):
             self.event.ends_at, datetime(2026, 11, 20, 20, 0, tzinfo=NEW_YORK)
         )
 
+    def test_an_earlier_clock_time_on_the_same_day_rolls_into_tomorrow(self):
+        response = self.change("2026-12-31T22:00", "2026-12-31T01:00")
+        self.assertRedirects(response, reverse("events:detail", args=[self.event.pk]))
+        self.event.refresh_from_db()
+        self.assertEqual(
+            self.event.starts_at, datetime(2026, 12, 31, 22, tzinfo=NEW_YORK)
+        )
+        self.assertEqual(self.event.ends_at, datetime(2027, 1, 1, 1, tzinfo=NEW_YORK))
+
+    def test_rolling_over_uses_the_next_days_dst_rules(self):
+        response = self.change("2027-03-13T22:00", "2027-03-13T02:30")
+        page = self.client.get(response.url)
+        self.assertContains(page, "because clocks spring forward")
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.starts_at, self.starts)
+
     def test_end_must_be_after_start_and_both_are_needed(self):
         for starts_at, ends_at in (
-            ("2026-11-20T18:00", "2026-11-20T17:00"),
+            ("2026-11-20T18:00", "2026-11-20T18:00"),
+            ("2026-11-20T18:00", "2026-11-19T17:00"),
             ("2026-11-20T18:00", ""),
             ("not a time", "2026-11-20T19:00"),
         ):
@@ -253,7 +270,7 @@ class ChangeTimeFromEventPageTests(TestCase):
             {
                 "starts_date": "2026-11-20",
                 "starts_time": "23:00",
-                "ends_date": "2026-11-21",
+                "ends_date": "2026-11-20",
                 "ends_time": "01:00",
             },
             follow=True,

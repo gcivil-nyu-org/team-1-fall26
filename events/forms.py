@@ -98,6 +98,12 @@ def _exists(naive, zone):
     return round_trip.replace(tzinfo=None) == naive
 
 
+def _overnight_end_day(day, start_time, end_time):
+    if start_time is not None and end_time is not None and end_time < start_time:
+        return day + timedelta(days=1)
+    return None
+
+
 def _wall_clock_to_aware(day, wall_time, zone):
     """
     Read a wall-clock time in a zone. An ambiguous time (clocks fall back) means
@@ -527,13 +533,8 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
 
             # An end time earlier than the start with no end date means the
             # event runs past midnight.
-            if (
-                end_day is None
-                and start_time is not None
-                and end_time is not None
-                and end_time < start_time
-            ):
-                end_day = event_date + timedelta(days=1)
+            if end_day is None:
+                end_day = _overnight_end_day(event_date, start_time, end_time)
 
             self._refuse_silent_shortening(event_date, end_day, cleaned_data)
 
@@ -790,9 +791,15 @@ class EventTimeForm(forms.Form):
             starts_at = _wall_clock_to_aware(
                 cleaned["starts_date"], cleaned["starts_time"], self.zone
             )
-            ends_at = _wall_clock_to_aware(
-                cleaned["ends_date"], cleaned["ends_time"], self.zone
-            )
+            end_day = cleaned["ends_date"]
+            if end_day == cleaned["starts_date"]:
+                end_day = (
+                    _overnight_end_day(
+                        end_day, cleaned["starts_time"], cleaned["ends_time"]
+                    )
+                    or end_day
+                )
+            ends_at = _wall_clock_to_aware(end_day, cleaned["ends_time"], self.zone)
             if ends_at <= starts_at:
                 raise forms.ValidationError("The end has to be after the start.")
             validate_event_window(starts_at, ends_at, self.zone)
