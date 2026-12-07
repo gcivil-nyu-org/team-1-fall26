@@ -1,7 +1,6 @@
 import logging
 from datetime import time as dt_time, timedelta
 from urllib.parse import urlencode
-from uuid import UUID
 from zoneinfo import ZoneInfo, available_timezones
 
 from django.contrib import messages
@@ -248,16 +247,7 @@ def create_event(request, workspace_id=None):
         )
         if saving:
             try:
-                submission = signing.loads(
-                    form.cleaned_data["submission_token"],
-                    salt="events.create",
-                    max_age=86400,
-                )
-                if submission["user"] != request.user.pk or submission[
-                    "workspace"
-                ] != str(workspace.pk):
-                    raise signing.BadSignature
-                submission_id = UUID(submission["id"])
+                submission_id = form.creation_submission_id()
             except (signing.BadSignature, ValueError, KeyError, TypeError):
                 form.add_error(
                     None,

@@ -1,6 +1,6 @@
 from copy import copy
 from datetime import datetime, time, timedelta, timezone as dt_timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, available_timezones
 
 from django import forms
@@ -502,6 +502,16 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
         if instance is None:
             self.fields.pop("version")
 
+    def creation_submission_id(self):
+        submission = signing.loads(
+            self.cleaned_data["submission_token"], salt="events.create", max_age=86400
+        )
+        if submission["user"] != self.user.pk or submission["workspace"] != str(
+            self.workspace.pk
+        ):
+            raise signing.BadSignature
+        return UUID(submission["id"])
+
     def clean(self):
         cleaned_data = super().clean()
 
@@ -648,12 +658,32 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
 
             self.overlap_conflict = False
             if not event.is_tentative and not cleaned_data.get("allow_overlap"):
+                exclude_event_id = event.pk
+                if (
+                    not exclude_event_id
+                    and self.workspace
+                    and cleaned_data.get("submission_token")
+                ):
+                    try:
+                        submission_id = self.creation_submission_id()
+                    except (signing.BadSignature, ValueError, KeyError, TypeError):
+                        pass
+                    else:
+                        exclude_event_id = (
+                            Event.objects.filter(
+                                workspace=self.workspace,
+                                created_by=self.user,
+                                submission_id=submission_id,
+                            )
+                            .values_list("pk", flat=True)
+                            .first()
+                        )
                 conflict_message = scheduling_conflict_message(
                     workspace=self.workspace,
                     starts_at=event.starts_at,
                     ends_at=event.ends_at,
                     participants=list(participants) if participants else [],
-                    exclude_event_id=event.pk,
+                    exclude_event_id=exclude_event_id,
                 )
                 if conflict_message is not None:
                     self.overlap_conflict = True

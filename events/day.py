@@ -7,6 +7,8 @@ day, and cuts it to the hours worth showing: 07:00 to midnight, earlier when a p
 needs it.
 """
 
+from collections import Counter
+
 from django.utils import timezone
 from django.utils.dateformat import format as date_format
 from syncmily.localtime import localtime_or_utc as localtime
@@ -117,6 +119,25 @@ def vertical_day(timeline, tz, first_hour=FIRST_HOUR, parent_view=True):
     min_percent = MIN_MINUTES / 60 * hour_share / span * 100
 
     plans = {item["event"].pk: item["event"] for item in timeline["all_day"]}
+    attendees = timeline["attendees"]
+    member_plans = {lane["user"].pk: {} for lane in timeline["lanes"] if lane["user"]}
+    family_titles = {}
+    for lane in timeline["lanes"]:
+        for item in lane["items"]:
+            event = item["event"]
+            for pk in attendees[event.pk]:
+                member_plans[pk][event.pk] = event
+    titles_by_member = {
+        pk: overlap_titles(events.values(), RENDER.summary_names)
+        for pk, events in member_plans.items()
+    }
+    for titles in titles_by_member.values():
+        for pk, names in titles.items():
+            if len(names) > len(family_titles.get(pk, [])):
+                family_titles[pk] = names
+    all_day_counts = Counter(
+        pk for item in timeline["all_day"] for pk in attendees[item["event"].pk]
+    )
     lanes, double_booked = [], []
     for lane in timeline["lanes"]:
         drives = lane.get("drives", []) if parent_view else []
@@ -139,17 +160,15 @@ def vertical_day(timeline, tz, first_hour=FIRST_HOUR, parent_view=True):
                     "time_clock": clock,
                 }
             )
-        # The family lane holds whole-family plans, which book no one twice.
-        # A plan names a few of the plans it overlaps; the rest are counted.
-        titles = (
-            overlap_titles([slot["event"] for slot in slots], RENDER.summary_names)
-            if lane["user"]
-            else {}
-        )
+        user = lane["user"]
+        titles = titles_by_member[user.pk] if user else family_titles
         for slot in slots:
             slot["overlaps"] = titles.get(slot["event"].pk, []) if parent_view else []
-        if titles:
+        if user and titles:
             double_booked.append(lane)
+        note_count = (
+            len(member_plans[user.pk]) + all_day_counts[user.pk] if user else len(slots)
+        )
         # A lane draws at most 30 plans; the rest are counted ("+N more").
         total = len(slots)
         slots = slots[: RENDER.plans_per_lane]
@@ -163,28 +182,13 @@ def vertical_day(timeline, tz, first_hour=FIRST_HOUR, parent_view=True):
                 # Ride notes are capped like the plans, and the rest counted too.
                 "drives": drives[: RENDER.plans_per_lane],
                 "more_drives": max(len(drives) - RENDER.plans_per_lane, 0),
-                "note": lane_note(total, drives),
+                "note": lane_note(note_count, drives),
+                "has_plans": bool(note_count),
             }
         )
 
     members = [lane for lane in lanes if lane["user"]]
-    family_wide = any(not lane["user"] for lane in lanes) or any(
-        not item["members"] for item in timeline["all_day"]
-    )
-    busy_all_day = {
-        member["user"].pk for item in timeline["all_day"] for member in item["members"]
-    }
-    free = (
-        []
-        if family_wide
-        else [
-            lane
-            for lane in members
-            if not lane["slots"]
-            and not lane["drives"]
-            and lane["user"].pk not in busy_all_day
-        ]
-    )
+    free = [lane for lane in members if not lane["has_plans"] and not lane["drives"]]
 
     count = len(plans)
     summary = (

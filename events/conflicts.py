@@ -1,3 +1,6 @@
+from django.db.models import Q
+
+from .access import event_participants
 from .models import Event
 
 
@@ -16,15 +19,25 @@ def find_overlapping_events(
     """
     participant_ids = [participant.pk for participant in participants]
 
-    if not participant_ids:
-        return Event.objects.none()
-
     conflicts = Event.objects.filter(
         workspace=workspace,
         is_tentative=False,
-        participants__pk__in=participant_ids,
         starts_at__lt=ends_at,
         ends_at__gt=starts_at,
+    )
+
+    conflicts = conflicts.filter(
+        Q(participants__pk__in=participant_ids)
+        | Q(
+            participants__isnull=True,
+            private_after_removal=False,
+            source=Event.Source.SYNCMILY,
+        )
+        | Q(
+            participants__isnull=True,
+            source=Event.Source.GOOGLE,
+            created_by_id__in=participant_ids,
+        )
     )
 
     if exclude_event_id is not None:
@@ -42,9 +55,10 @@ def scheduling_conflict_message(
     exclude_event_id=None,
 ):
     """Return a conflict warning when a confirmed event overlaps for any participant."""
-    if workspace is None or not participants:
+    if workspace is None:
         return None
 
+    participants = participants or list(event_participants(workspace))
     conflict = find_overlapping_events(
         workspace=workspace,
         starts_at=starts_at,
@@ -56,15 +70,18 @@ def scheduling_conflict_message(
         return None
 
     conflict_participant_ids = set(conflict.participants.values_list("pk", flat=True))
+    if not conflict_participant_ids and conflict.source == Event.Source.GOOGLE:
+        conflict_participant_ids.add(conflict.created_by_id)
     conflicting_members = [
         member.username
         for member in participants
-        if member.pk in conflict_participant_ids
+        if not conflict_participant_ids or member.pk in conflict_participant_ids
     ]
-    member_names = ", ".join(conflicting_members)
+    member_names = ", ".join(conflicting_members) or "the whole family"
+    verb = "have" if len(conflicting_members) > 1 else "has"
     return (
-        f"Scheduling conflict: {member_names} already "
-        f"has an event called '{conflict.title}' "
+        f"Scheduling conflict: {member_names} already {verb} "
+        f"an event called '{conflict.title}' "
         "during the selected time. "
         "Choose another time, or tick Save anyway to keep both."
     )
