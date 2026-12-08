@@ -61,7 +61,12 @@ from .services.event_ocr import EventOCRError, ocr_available, scan_event_image
 from .travel_conflicts import find_travel_checks
 from . import places
 from .trip import build_trip, marker_data
-from .timeline import build_day_timeline, editable_members, family_members
+from .timeline import (
+    build_day_timeline,
+    editable_members,
+    family_members,
+    participants_in_order,
+)
 from .month import build_month
 from .nav import WEEKENDS_SESSION_KEY, period_nav, show_weekends
 from .week import local_day_bounds
@@ -698,10 +703,11 @@ def event_detail(request, pk):
         for other in same_day:
             other.people = [
                 members.get(person.pk, {"user": person})
-                for person in other.participants.all()
+                for person in participants_in_order(other)
             ]
     people = [
-        members.get(person.pk, {"user": person}) for person in event.participants.all()
+        members.get(person.pk, {"user": person})
+        for person in participants_in_order(event)
     ]
     can_edit = can_manage_drivers and event.source == Event.Source.SYNCMILY
     time_conflict = (
