@@ -449,7 +449,7 @@ def item_edit(request, item_id):
                 conflict_message = CONFLICT_MESSAGE
                 item.refresh_from_db()
                 remember_version(request, "item", item.pk, item.version)
-                draft = request.POST.copy()
+                draft = form.data.copy()
                 draft["version"] = item.version
                 form = ChecklistItemForm(draft, instance=item)
                 status = 409
