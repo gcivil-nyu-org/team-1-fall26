@@ -11,7 +11,7 @@ from django.views.decorators.http import require_POST
 from accounts.models import Workspace
 from events.models import Event
 from events.access import family_events
-from events.timeline import family_members
+from events.timeline import family_members, participants_in_order
 from syncmily.limits import QUOTAS, RENDER
 from syncmily.locking import CONFLICT_MESSAGE, expected_version, remember_version
 from syncmily.ratelimit import rate_limit
@@ -47,9 +47,8 @@ def _event_member(event, members):
     """The family member whose colour a list linked to this event uses, or None."""
     if event is None:
         return None
-    # Ordered so the colour can't change between page loads (unordered SQL rows).
-    first = event.participants.order_by("pk").first()
-    return members.get(first.pk) if first else None
+    people = participants_in_order(event)
+    return members.get(people[0].pk) if people else None
 
 
 # ---------------------------------------------------------
