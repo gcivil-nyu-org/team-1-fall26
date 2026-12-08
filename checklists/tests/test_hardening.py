@@ -371,3 +371,15 @@ class ChecklistUniqueNameRaceTests(TransactionTestCase):
             ).count(),
             1,
         )
+
+
+class EventMemberOrderTests(HardeningBase):
+    def test_list_colour_comes_from_lowest_pk_participant(self):
+        from ..views import _event_member
+
+        event = self.event()
+        event.participants.set([self.kid, self.parent2, self.parent])
+        members = {u.pk: u.pk for u in (self.parent, self.parent2, self.kid)}
+        lowest = min(members)
+        for _ in range(5):  # same answer every call, whatever order SQL returns
+            self.assertEqual(_event_member(event, members), lowest)

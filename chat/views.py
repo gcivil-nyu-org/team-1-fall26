@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from events.access import family_events
 from events.templatetags.paint import initial, person
-from events.timeline import family_members
+from events.timeline import family_members, participants_in_order
 
 from syncmily.errors import json_endpoint, json_error
 from syncmily.safety import Params
@@ -57,7 +57,7 @@ def workspace_chat(request, workspace_id):
     for event in coming_up:
         event.people = [
             members.get(person_.pk, {"user": person_})
-            for person_ in event.participants.all()
+            for person_ in participants_in_order(event)
         ]
 
     return render(

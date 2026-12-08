@@ -129,13 +129,21 @@ def editable_members(user, workspace, members):
     return sorted(family, key=lambda member: member["user"].pk != user.pk)
 
 
+def participants_in_order(event):
+    """Participants by pk. SQL returns M2M rows in no fixed order, so the first one,
+    whose colour a card uses, could change between page loads. Sorting in Python keeps
+    any prefetch_related cache.
+    """
+    return sorted(event.participants.all(), key=lambda person: person.pk)
+
+
 def lane_user_ids(event, member_ids):
     """The lanes an event belongs in: its participants, or the account a Google event
     came from.
     """
     ids = [
         participant.pk
-        for participant in event.participants.all()
+        for participant in participants_in_order(event)
         if participant.pk in member_ids
     ]
     if (
