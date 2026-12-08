@@ -47,8 +47,9 @@ def _event_member(event, members):
     """The family member whose colour a list linked to this event uses, or None."""
     if event is None:
         return None
-    people = list(event.participants.all())
-    return members.get(people[0].pk) if people else None
+    # Ordered so the colour can't change between page loads (unordered SQL rows).
+    first = event.participants.order_by("pk").first()
+    return members.get(first.pk) if first else None
 
 
 # ---------------------------------------------------------
