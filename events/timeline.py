@@ -63,7 +63,9 @@ def family_members(workspaces):
     workspaces = list(workspaces)
     User = get_user_model()
     roles = {}
+    workspace_ids = {}
     for workspace in workspaces:
+        workspace_ids.setdefault(workspace.primary_admin_id, set()).add(workspace.pk)
         roles.setdefault(
             workspace.primary_admin_id, (workspace, Membership.Role.PARENT)
         )
@@ -71,6 +73,7 @@ def family_members(workspaces):
         workspace__in=workspaces, accepted_at__isnull=False
     ).select_related("workspace")
     for membership in memberships:
+        workspace_ids.setdefault(membership.user_id, set()).add(membership.workspace_id)
         roles.setdefault(membership.user_id, (membership.workspace, membership.role))
     users = User.objects.filter(pk__in=roles, is_active=True)
     colors = {
@@ -90,6 +93,7 @@ def family_members(workspaces):
             {
                 "user": user,
                 "workspace": workspace,
+                "workspace_ids": workspace_ids[user.pk],
                 "role": role,
                 "is_kid": role == Membership.Role.KID,
                 "color": color,
@@ -155,6 +159,15 @@ def lane_user_ids(event, member_ids):
     return ids
 
 
+def is_whole_family(event):
+    return (
+        event.workspace_id is not None
+        and event.source == Event.Source.SYNCMILY
+        and not event.private_after_removal
+        and not event.participants.all()
+    )
+
+
 def build_day_timeline(events, members, day_start, day_end, tz, now):
     """Position each event as start and width percentages of the selected local day.
 
@@ -178,10 +191,18 @@ def build_day_timeline(events, members, day_start, day_end, tz, now):
     family_lane = {"user": None, "is_kid": False, "items": []}
     all_day = []
     own_plans = {pk: set() for pk in lanes_by_user}
+    attendees = {}
     for event in events:
         member_ids = lane_user_ids(event, lanes_by_user)
         # A whole-family plan is every member's own, so it never counts as a drive.
-        for pk in member_ids or lanes_by_user:
+        attendees[event.pk] = member_ids
+        if is_whole_family(event):
+            attendees[event.pk] = [
+                pk
+                for pk, lane in lanes_by_user.items()
+                if event.workspace_id in lane.get("workspace_ids", {event.workspace_id})
+            ]
+        for pk in attendees[event.pk]:
             own_plans[pk].add(event.pk)
         if event.starts_at <= start and event.ends_at >= end:
             all_day.append(
@@ -222,6 +243,7 @@ def build_day_timeline(events, members, day_start, day_end, tz, now):
     return {
         "lanes": lanes,
         "all_day": all_day,
+        "attendees": attendees,
         "hours": hours,
         "hour_count": hour_count,
         "now_left": now_left,

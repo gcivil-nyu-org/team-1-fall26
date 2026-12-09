@@ -369,7 +369,10 @@ class DriverAssignmentTests(TestCase):
         self.assertSetEqual(set(event.participants.all()), {self.kid})
 
     def test_creation_does_not_require_transportation_or_any_drivers(self):
-        for fields in ({}, {"requires_transport": "on"}):
+        for fields in (
+            {},
+            {"requires_transport": "on", "start_time": "18:00", "end_time": "19:00"},
+        ):
             with self.subTest(fields=fields):
                 url, data = self.creation_submission(**fields)
                 response = self.client.post(url, data)
@@ -383,7 +386,13 @@ class DriverAssignmentTests(TestCase):
         for field in ("dropoff_driver", "pickup_driver"):
             with self.subTest(field=field):
                 url, data = self.creation_submission(
-                    requires_transport="on", **{field: self.parent.pk}
+                    requires_transport="on",
+                    **{field: self.parent.pk},
+                    **(
+                        {"start_time": "18:00", "end_time": "19:00"}
+                        if field == "pickup_driver"
+                        else {}
+                    ),
                 )
                 self.assertEqual(self.client.post(url, data).status_code, 302)
                 event = Event.objects.latest("pk")

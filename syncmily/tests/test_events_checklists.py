@@ -141,24 +141,62 @@ class VersionTests(Base):
         checklist.refresh_from_db()
         self.assertEqual(checklist.title, "Camp bag")
 
-    def test_a_stale_item_edit_gets_409_and_a_toggle_bumps_the_version(self):
+    def test_a_kid_toggle_and_a_parent_description_edit_both_persist(self):
         checklist = Checklist.objects.create(
             workspace=self.workspace, created_by=self.admin, title="Bag"
         )
         item = ChecklistItem.objects.create(checklist=checklist, description="Water")
-        client = login(self.parent)
-        client.post(
-            reverse("checklists:item_toggle", args=[item.pk]), {"completed": "1"}
+        parent = login(self.parent)
+        edit_url = reverse("checklists:item_edit", args=[item.pk])
+        version = parent.get(edit_url).context["form"]["version"].value()
+        kid = login(self.kid_a)
+        self.assertEqual(
+            kid.post(
+                reverse("checklists:item_toggle", args=[item.pk]), {"completed": "1"}
+            ).status_code,
+            302,
         )
         item.refresh_from_db()
-        self.assertEqual(item.version, 1)
-        stale = client.post(
-            reverse("checklists:item_edit", args=[item.pk]),
-            {"description": "Bottle", "version": "0"},
+        completion_time = item.completed_at
+        self.assertEqual(
+            parent.post(
+                edit_url, {"description": "Bottle", "version": version}
+            ).status_code,
+            302,
         )
-        self.assertEqual(stale.status_code, 409)
         item.refresh_from_db()
-        self.assertEqual(item.description, "Water")
+        self.assertEqual(item.description, "Bottle")
+        self.assertTrue(item.is_completed)
+        self.assertEqual(item.completed_by, self.kid_a)
+        self.assertEqual(item.completed_at, completion_time)
+
+    def test_a_real_item_edit_conflict_preserves_the_draft_for_review(self):
+        checklist = Checklist.objects.create(
+            workspace=self.workspace, created_by=self.admin, title="Bag"
+        )
+        item = ChecklistItem.objects.create(checklist=checklist, description="Water")
+        edit_url = reverse("checklists:item_edit", args=[item.pk])
+        self.assertEqual(
+            login(self.parent)
+            .post(edit_url, {"description": "Canteen", "version": 0})
+            .status_code,
+            302,
+        )
+        admin = login(self.admin)
+        stale = admin.post(edit_url, {"description": "Bottle", "version": 0})
+        self.assertContains(stale, "Current item: Canteen", status_code=409)
+        self.assertEqual(stale.context["form"]["description"].value(), "Bottle")
+        item.refresh_from_db()
+        self.assertEqual(item.description, "Canteen")
+        fresh_version = stale.context["form"]["version"].value()
+        self.assertEqual(
+            admin.post(
+                edit_url, {"description": "Bottle", "version": fresh_version}
+            ).status_code,
+            302,
+        )
+        item.refresh_from_db()
+        self.assertEqual(item.description, "Bottle")
 
 
 class RemovedMemberTests(Base):

@@ -7,7 +7,7 @@ from datetime import datetime, time, timedelta, timezone as datetime_timezone
 from syncmily.limits import RENDER
 
 from .drives import day_drives, overlapping
-from .timeline import lane_user_ids
+from .timeline import is_whole_family, lane_user_ids
 
 DAYS_IN_WEEK = 7
 # Chips show a few plans; the rest is counted ("+2 more") so a busy day keeps its
@@ -181,7 +181,9 @@ def build_week(events, members, week_start, tz, today, show_weekends=True):
 
     member_ids = {member["user"].pk for member in members}
     placed = [(event, lane_user_ids(event, member_ids)) for event in events]
-    placed_ids = {event.pk: ids for event, ids in placed}
+
+    whole_family_ids = {event.pk for event in events if is_whole_family(event)}
+    attendees = {event.pk: ids for event, ids in placed}
 
     rows = []
     for member in members:
@@ -225,11 +227,14 @@ def build_week(events, members, week_start, tz, today, show_weekends=True):
                     {item["event"].pk for item in items},
                 )
             )
-            named = [
+            timed = [
                 item["event"]
                 for item in items
                 if not item["all_day"]
-                and member["user"].pk in placed_ids[item["event"].pk]
+                and (
+                    item["event"].pk in whole_family_ids
+                    or member["user"].pk in attendees[item["event"].pk]
+                )
             ]
             chips.append(
                 {
@@ -240,7 +245,7 @@ def build_week(events, members, week_start, tz, today, show_weekends=True):
                     "count": len(items),
                     "drives": drives,
                     "more_drives": max(len(drives) - VISIBLE_DRIVES, 0),
-                    "overlap": any(earlier for _, earlier, _ in overlapping(named)),
+                    "overlap": any(earlier for _, earlier, _ in overlapping(timed)),
                     # A day whose only plans are unconfirmed gets a dashed edge.
                     "tentative": (
                         bool(items or drives)

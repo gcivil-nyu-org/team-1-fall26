@@ -57,7 +57,7 @@
                             </a>
                         </li>
                     {% empty %}
-                        {% if not lane.drives %}<li class="lane-empty">Nothing planned</li>{% endif %}
+                        {% if not lane.drives and not lane.has_plans %}<li class="lane-empty">Nothing planned</li>{% endif %}
                     {% endfor %}
                 </ol>
                 {% if lane.more %}<p class="lane-more"><a href="?{{ week_query }}">+{{ lane.more }} more</a></p>{% endif %}

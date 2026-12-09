@@ -144,6 +144,23 @@ class DayDrivesTests(FamilyMixin, TestCase):
             '<span class="span my-day-flag">Three plans, Mateo double-booked</span>',
         )
 
+    def test_overlapping_family_plans_make_every_lane_busy(self):
+        self.plan("Picnic", at(29, 10), 60)
+        self.plan("Lunch", at(29, 10, 30), 90)
+        response = self.page()
+        self.assertNotContains(response, ">Free</small>")
+        self.assertNotContains(response, "Nothing planned")
+        self.assertContains(response, "Ana, Mateo and Lucía double-booked")
+        self.assertContains(response, 'class="plan overlap"', count=2)
+
+    def test_whole_family_all_day_plan_makes_lanes_busy_without_clashes(self):
+        self.plan("Trip", at(28, 0), 3 * 24 * 60)
+        self.plan("Practice", at(29, 10), 60, [self.lucia])
+        response = self.page()
+        self.assertNotContains(response, ">Free</small>")
+        self.assertNotContains(response, "Nothing planned")
+        self.assertNotContains(response, 'class="plan overlap"')
+
     def test_a_plan_names_three_of_the_plans_it_overlaps_and_counts_the_rest(self):
         day = self.day_of(
             *[self.plan(f"Plan {n}", at(29, 17), 60, [self.mateo]) for n in range(5)]
