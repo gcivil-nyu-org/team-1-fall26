@@ -1,6 +1,6 @@
 from copy import copy
 from datetime import datetime, time, timedelta, timezone as dt_timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, available_timezones
 
 from django import forms
@@ -96,6 +96,12 @@ def _exists(naive, zone):
     """True unless the wall-clock time falls in a spring-forward gap."""
     round_trip = naive.replace(tzinfo=zone).astimezone(dt_timezone.utc).astimezone(zone)
     return round_trip.replace(tzinfo=None) == naive
+
+
+def _overnight_end_day(day, start_time, end_time):
+    if start_time is not None and end_time is not None and end_time < start_time:
+        return day + timedelta(days=1)
+    return None
 
 
 def _wall_clock_to_aware(day, wall_time, zone):
@@ -502,6 +508,16 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
         if instance is None:
             self.fields.pop("version")
 
+    def creation_submission_id(self):
+        submission = signing.loads(
+            self.cleaned_data["submission_token"], salt="events.create", max_age=86400
+        )
+        if submission["user"] != self.user.pk or submission["workspace"] != str(
+            self.workspace.pk
+        ):
+            raise signing.BadSignature
+        return UUID(submission["id"])
+
     def clean(self):
         cleaned_data = super().clean()
 
@@ -517,13 +533,8 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
 
             # An end time earlier than the start with no end date means the
             # event runs past midnight.
-            if (
-                end_day is None
-                and start_time is not None
-                and end_time is not None
-                and end_time < start_time
-            ):
-                end_day = event_date + timedelta(days=1)
+            if end_day is None:
+                end_day = _overnight_end_day(event_date, start_time, end_time)
 
             self._refuse_silent_shortening(event_date, end_day, cleaned_data)
 
@@ -648,12 +659,32 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
 
             self.overlap_conflict = False
             if not event.is_tentative and not cleaned_data.get("allow_overlap"):
+                exclude_event_id = event.pk
+                if (
+                    not exclude_event_id
+                    and self.workspace
+                    and cleaned_data.get("submission_token")
+                ):
+                    try:
+                        submission_id = self.creation_submission_id()
+                    except (signing.BadSignature, ValueError, KeyError, TypeError):
+                        pass
+                    else:
+                        exclude_event_id = (
+                            Event.objects.filter(
+                                workspace=self.workspace,
+                                created_by=self.user,
+                                submission_id=submission_id,
+                            )
+                            .values_list("pk", flat=True)
+                            .first()
+                        )
                 conflict_message = scheduling_conflict_message(
                     workspace=self.workspace,
                     starts_at=event.starts_at,
                     ends_at=event.ends_at,
                     participants=list(participants) if participants else [],
-                    exclude_event_id=event.pk,
+                    exclude_event_id=exclude_event_id,
                 )
                 if conflict_message is not None:
                     self.overlap_conflict = True
@@ -760,9 +791,15 @@ class EventTimeForm(forms.Form):
             starts_at = _wall_clock_to_aware(
                 cleaned["starts_date"], cleaned["starts_time"], self.zone
             )
-            ends_at = _wall_clock_to_aware(
-                cleaned["ends_date"], cleaned["ends_time"], self.zone
-            )
+            end_day = cleaned["ends_date"]
+            if end_day == cleaned["starts_date"]:
+                end_day = (
+                    _overnight_end_day(
+                        end_day, cleaned["starts_time"], cleaned["ends_time"]
+                    )
+                    or end_day
+                )
+            ends_at = _wall_clock_to_aware(end_day, cleaned["ends_time"], self.zone)
             if ends_at <= starts_at:
                 raise forms.ValidationError("The end has to be after the start.")
             validate_event_window(starts_at, ends_at, self.zone)

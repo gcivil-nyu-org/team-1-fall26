@@ -300,6 +300,9 @@ class HouseholdChatConsumer(AsyncWebsocketConsumer):
             await self.send_error(TRY_AGAIN)
             return
 
+        request_id = payload.get("request_id")
+        if type(request_id) is not int or not 1 <= request_id <= 2**53 - 1:
+            request_id = None
         checked = max((socket.serial for socket in sockets), default=0)
         await self.channel_layer.group_send(
             self.group_name,
@@ -308,6 +311,8 @@ class HouseholdChatConsumer(AsyncWebsocketConsumer):
                 "message": message,
                 "allowed": allowed,
                 "checked": checked,
+                "origin_channel": self.channel_name,
+                "request_id": request_id,
             },
         )
 
@@ -315,7 +320,13 @@ class HouseholdChatConsumer(AsyncWebsocketConsumer):
         if self.closing:
             return
         if self.channel_name in event.get("allowed", ()):
-            await self.send_json({"type": "chat_message", **event["message"]})
+            message = {"type": "chat_message", **event["message"]}
+            if (
+                event.get("origin_channel") == self.channel_name
+                and event.get("request_id") is not None
+            ):
+                message["request_id"] = event["request_id"]
+            await self.send_json(message)
             return
         if self.socket is not None and self.socket.serial > event.get("checked", 0):
             # This socket opened after the sender's check; it loads the message from

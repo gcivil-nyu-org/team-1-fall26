@@ -1,0 +1,7 @@
+{% extends 'accounts/_auth_page.html' %}
+{% block title %}Open invitation separately | Syncmily{% endblock %}
+{% block auth_body %}
+            <h1>You’re already signed in</h1>
+            <p class="lede">Open the invitation link in a private browser window, or sign out and reopen it to join.</p>
+            <a class="btn btn-quiet btn-wide" href="{% url 'accounts:dashboard' %}">Return to your dashboard</a>
+{% endblock %}

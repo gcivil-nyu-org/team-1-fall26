@@ -389,10 +389,11 @@ class WeekLayoutTests(TestCase):
         self.event("Dentist", at(tuesday, 9), at(tuesday, 10), [self.admin])
         self.assertFalse(self.chips(self.admin)[1]["overlap"])
 
-    def test_a_whole_family_plan_overlaps_nobody(self):
+    def test_a_whole_family_plan_overlaps_the_booked_member(self):
         self.event("Lunch", at(self.monday, 12), at(self.monday, 14))
         self.event("Dentist", at(self.monday, 13), at(self.monday, 14), [self.admin])
-        self.assertFalse(self.chips(self.admin)[0]["overlap"])
+        self.assertTrue(self.chips(self.admin)[0]["overlap"])
+        self.assertFalse(self.chips(self.parent)[0]["overlap"])
 
     def test_a_ride_does_not_make_a_plan_overlap(self):
         self.event("Dentist", at(self.monday, 18), at(self.monday, 19), [self.parent])

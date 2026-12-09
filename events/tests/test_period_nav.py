@@ -45,7 +45,7 @@ class PeriodNavTests(TestCase):
         event = Event.objects.create(
             title=title,
             starts_at=datetime(2026, 10, day, hour, tzinfo=NEW_YORK),
-            ends_at=datetime(2026, 10, day, hour + 1, tzinfo=NEW_YORK),
+            ends_at=datetime(2026, 10, day, hour, tzinfo=NEW_YORK) + timedelta(hours=1),
             timezone_name="America/New_York",
             workspace=self.workspace,
             created_by=self.parent,
@@ -136,6 +136,55 @@ class PeriodNavTests(TestCase):
         self.client.post(reverse("events:weekends"))
         week = self.client.get(reverse("accounts:dashboard"), {"week": "2026-10-26"})
         self.assertEqual(len(week.context["week"]["days"]), 7)
+
+    def test_list_hides_weekend_only_plans_in_the_selected_timezone(self):
+        friday = self.event("Friday evening", 30, hour=23)
+        saturday = self.event("Saturday practice", 31)
+        weekend = self.event("Weekend trip", 31, hour=11)
+        weekend.ends_at = datetime(2026, 11, 2, 0, tzinfo=NEW_YORK)
+        weekend.save(update_fields=["ends_at"])
+        crossing = self.event("Through Monday", 31, hour=12)
+        crossing.ends_at = weekend.ends_at + timedelta(minutes=1)
+        crossing.save(update_fields=["ends_at"])
+        long_plan = self.event("Multiweek trip", 31, hour=13)
+        long_plan.ends_at += timedelta(days=7)
+        long_plan.save(update_fields=["ends_at"])
+        params = {
+            "view": "upcoming",
+            "date": "2026-10-30",
+            "timezone": "America/New_York",
+        }
+        self.client.post(reverse("events:weekends"))
+        page = self.client.get(self.list_url, params).context["page"]
+        self.assertEqual(list(page), [friday, crossing, long_plan])
+
+        self.client.post(reverse("events:weekends"))
+        page = self.client.get(self.list_url, params).context["page"]
+        self.assertEqual(list(page), [friday, saturday, weekend, crossing, long_plan])
+
+    def test_list_hides_weekends_before_pagination_but_kids_keep_them(self):
+        saturday = [self.event(f"Saturday plan {i}", 31) for i in range(21)]
+        weekday = self.event("Later weekday plan", 31)
+        weekday.starts_at += timedelta(days=2)
+        weekday.ends_at += timedelta(days=2)
+        weekday.save(update_fields=["starts_at", "ends_at"])
+        params = {
+            "view": "upcoming",
+            "date": "2026-10-31",
+            "timezone": "America/New_York",
+        }
+        self.client.post(reverse("events:weekends"))
+        page = self.client.get(self.list_url, params).context["page"]
+        self.assertEqual(list(page), [weekday])
+        self.assertEqual(page.paginator.num_pages, 1)
+
+        self.client.force_login(self.kid)
+        session = self.client.session
+        session["hide_weekends"] = True
+        session.save()
+        page = self.client.get(self.list_url, params).context["page"]
+        self.assertEqual(list(page), saturday[:20])
+        self.assertEqual(page.paginator.num_pages, 2)
 
     def test_weekends_switch_needs_post_and_ignores_unsafe_next(self):
         self.assertEqual(self.client.get(reverse("events:weekends")).status_code, 405)

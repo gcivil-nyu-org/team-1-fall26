@@ -1,7 +1,6 @@
 import logging
 from datetime import time as dt_time, timedelta
 from urllib.parse import urlencode
-from uuid import UUID
 from zoneinfo import ZoneInfo, available_timezones
 
 from django.contrib import messages
@@ -12,6 +11,8 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.core.exceptions import BadRequest
 from django.db import DatabaseError, transaction
+from django.db.models import F
+from django.db.models.functions import ExtractIsoWeekDay, TruncWeek
 from django.shortcuts import get_object_or_404, redirect, render
 from django.http import Http404, HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.urls import reverse
@@ -253,16 +254,7 @@ def create_event(request, workspace_id=None):
         )
         if saving:
             try:
-                submission = signing.loads(
-                    form.cleaned_data["submission_token"],
-                    salt="events.create",
-                    max_age=86400,
-                )
-                if submission["user"] != request.user.pk or submission[
-                    "workspace"
-                ] != str(workspace.pk):
-                    raise signing.BadSignature
-                submission_id = UUID(submission["id"])
+                submission_id = form.creation_submission_id()
             except (signing.BadSignature, ValueError, KeyError, TypeError):
                 form.add_error(
                     None,
@@ -842,6 +834,21 @@ def event_list(request, workspace_id=None):
                 context["last_date"], ZoneInfo(period["timezone"])
             )
             events = events.filter(starts_at__lt=saturday)
+        elif period["view"] == "upcoming" and not weekends:
+            # An event ending at midnight does not occupy the day it ends on.
+            zone = ZoneInfo(period["timezone"])
+            last_instant = F("ends_at") - timedelta(microseconds=1)
+            events = events.alias(
+                start_weekday=ExtractIsoWeekDay("starts_at", tzinfo=zone),
+                last_weekday=ExtractIsoWeekDay(last_instant, tzinfo=zone),
+                start_week=TruncWeek("starts_at", tzinfo=zone),
+                last_week=TruncWeek(last_instant, tzinfo=zone),
+            ).exclude(
+                start_weekday__gte=6,
+                last_weekday__gte=6,
+                start_week=F("last_week"),
+            )
+
     if form.is_valid():
         period = form.cleaned_data
         today = timezone.localdate(timezone=ZoneInfo(period["timezone"]))

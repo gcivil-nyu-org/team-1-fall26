@@ -6,7 +6,7 @@ Computed from the events the dashboard has already fetched, so they cost no quer
 from datetime import timedelta
 
 from .drives import legs, leg_day, overlapping
-from .timeline import lane_user_ids
+from .timeline import is_whole_family, lane_user_ids
 from .week import local_day_bounds
 
 
@@ -40,10 +40,17 @@ def build_week_flags(events, members, week_start, tz, now):
         for event in events
         if event.starts_at < week_close and event.ends_at > week_open
     ]
+    attendance = [
+        (
+            event,
+            member_ids if is_whole_family(event) else lane_user_ids(event, member_ids),
+        )
+        for event in in_week
+    ]
     double_booked = []
     for member in members:
         pk = member["user"].pk
-        mine = [event for event in in_week if pk in lane_user_ids(event, member_ids)]
+        mine = [event for event, ids in attendance if pk in ids]
         clash_days = []
         for day in days:
             day_start, day_end = bounds[day]
