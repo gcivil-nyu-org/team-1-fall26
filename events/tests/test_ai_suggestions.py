@@ -1,12 +1,20 @@
+import io
 from datetime import datetime, timezone
 from unittest.mock import Mock, patch
 
+import requests
+from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase
 
+from events import upstream
 from events.ai_forms import AIEventSuggestionForm
 from events.ai_suggestions import (
+    DEFAULT_MODEL,
     EventSuggestionError,
+    _suggestion_error,
     _validate_suggestion,
+    ai_runtime_status,
+    configured_model,
     generate_event_suggestion,
 )
 
@@ -137,3 +145,118 @@ class AIEventServiceTests(SimpleTestCase):
                 "Family dinner tomorrow at 6 PM.",
                 timezone_name="America/New_York",
             )
+
+    def test_configured_model_defaults_and_respects_env_override(self):
+        with patch.dict("os.environ", {"GROQ_EVENT_MODEL": ""}):
+            self.assertEqual(configured_model(), DEFAULT_MODEL)
+        with patch.dict("os.environ", {"GROQ_EVENT_MODEL": "openai/gpt-oss-120b"}):
+            self.assertEqual(configured_model(), "openai/gpt-oss-120b")
+
+    def test_ai_runtime_status_and_check_ai_command_without_key(self):
+        err = io.StringIO()
+        with patch.dict("os.environ", {"GROQ_API_KEY": ""}):
+            status = ai_runtime_status(probe=False)
+            self.assertFalse(status["ready"])
+            self.assertFalse(status["configured"])
+            with self.assertRaises(CommandError):
+                call_command("check_ai", stderr=err)
+        self.assertIn("AI_READINESS=unavailable", err.getvalue())
+
+    @patch("events.ai_suggestions.requests.get")
+    def test_check_ai_command_probes_model_without_leaking_key(self, mock_get):
+        out = io.StringIO()
+        resp = Mock()
+        resp.raise_for_status.return_value = None
+        resp.json.return_value = {"id": DEFAULT_MODEL}
+        mock_get.return_value = resp
+        with patch.dict(
+            "os.environ",
+            {"GROQ_API_KEY": "super-secret-groq-key", "GROQ_EVENT_MODEL": ""},
+        ):
+            call_command("check_ai", "--probe", stdout=out)
+        self.assertIn("AI_READINESS=ready", out.getvalue())
+        self.assertIn(DEFAULT_MODEL, out.getvalue())
+        self.assertNotIn("super-secret-groq-key", out.getvalue())
+
+    def test_ai_runtime_status_without_probe_reports_ready_when_key_set(self):
+        with patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}):
+            status = ai_runtime_status(probe=False)
+        self.assertTrue(status["ready"])
+        self.assertTrue(status["configured"])
+
+    @patch("events.ai_suggestions.requests.get")
+    def test_ai_runtime_status_probe_failure_modes(self, mock_get):
+        with patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}):
+            bad_model_resp = Mock()
+            bad_model_resp.raise_for_status.return_value = None
+            bad_model_resp.json.return_value = {"id": "other-model"}
+            mock_get.return_value = bad_model_resp
+            mismatch = ai_runtime_status(probe=True)
+            self.assertFalse(mismatch["ready"])
+            self.assertIn("was not confirmed", mismatch["error"])
+
+            err_resp = Mock()
+            err_resp.status_code = 401
+            mock_get.return_value.raise_for_status.side_effect = requests.HTTPError(
+                response=err_resp
+            )
+            http_err = ai_runtime_status(probe=True)
+            self.assertFalse(http_err["ready"])
+            self.assertIn("HTTP 401", http_err["error"])
+
+            mock_get.return_value.raise_for_status.side_effect = None
+            mock_get.side_effect = requests.Timeout("timed out")
+            net_err = ai_runtime_status(probe=True)
+            self.assertFalse(net_err["ready"])
+            self.assertIn("Timeout", net_err["error"])
+
+    def test_validate_and_generate_input_error_handling(self):
+        with self.assertRaises(EventSuggestionError):
+            _validate_suggestion({**self.valid_data, "start_time": "99:99"})
+        with self.assertRaises(EventSuggestionError):
+            _validate_suggestion({**self.valid_data, "title": "A" * 201})
+        with self.assertRaises(EventSuggestionError):
+            _validate_suggestion({**self.valid_data, "location": "B" * 256})
+
+        with patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}):
+            with self.assertRaises(EventSuggestionError):
+                generate_event_suggestion(123, timezone_name="America/New_York")
+            with self.assertRaises(EventSuggestionError):
+                generate_event_suggestion("Too short", timezone_name="America/New_York")
+            with self.assertRaises(EventSuggestionError):
+                generate_event_suggestion(
+                    "Family dinner tomorrow at 6 PM.", timezone_name="Not/ATimezone"
+                )
+            with self.assertRaises(EventSuggestionError):
+                generate_event_suggestion(
+                    "Family dinner tomorrow at 6 PM.",
+                    timezone_name="America/New_York",
+                    reference_datetime=datetime(2026, 11, 11, 12, 0),
+                )
+
+    def test_suggestion_error_mapping_for_upstream_failures(self):
+        self.assertIn(
+            "busy",
+            str(_suggestion_error(upstream.RecentlyUnavailable("groq"))),
+        )
+        self.assertIn("too long", str(_suggestion_error(requests.Timeout("slow"))))
+
+        resp_429 = Mock(status_code=429)
+        self.assertIn(
+            "limit",
+            str(_suggestion_error(requests.HTTPError(response=resp_429))),
+        )
+        resp_401 = Mock(status_code=401)
+        self.assertIn(
+            "unavailable",
+            str(_suggestion_error(requests.HTTPError(response=resp_401))),
+        )
+        resp_500 = Mock(status_code=500)
+        self.assertIn(
+            "could not generate",
+            str(_suggestion_error(requests.HTTPError(response=resp_500))),
+        )
+        self.assertIn(
+            "unavailable",
+            str(_suggestion_error(requests.ConnectionError("down"))),
+        )

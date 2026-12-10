@@ -10,6 +10,7 @@
         <p class="lede">You’ll be its admin. Next you can invite parents and kids, and add the first plans.</p>
         <form method="post">
             {% csrf_token %}
+            {% for field in form.hidden_fields %}{{ field }}{% endfor %}
             {% if form.non_field_errors %}<div class="form-error" role="alert">{{ form.non_field_errors }}</div>{% endif %}
             <div class="field">
                 <label for="{{ form.name.id_for_label }}">Family name</label>

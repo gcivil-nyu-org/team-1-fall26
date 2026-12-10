@@ -12,6 +12,11 @@ urlpatterns = [
         name="create_workspace",
     ),
     path(
+        "workspaces/switch/",
+        views.switch_workspace,
+        name="switch_workspace",
+    ),
+    path(
         "workspaces/<uuid:workspace_id>/",
         views.workspace_detail,
         name="workspace_detail",

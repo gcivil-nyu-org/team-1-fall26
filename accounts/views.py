@@ -1,7 +1,9 @@
 import hashlib
 import logging
+import re
+import uuid
 from datetime import timedelta
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
@@ -21,6 +23,7 @@ from django.contrib.auth.views import (
 )
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import PasswordChangeForm, SetPasswordForm
+from django.core import signing
 from django.core.exceptions import BadRequest, PermissionDenied
 from django.core.mail import BadHeaderError
 from django.db import DatabaseError, IntegrityError, transaction
@@ -49,6 +52,7 @@ from syncmily.safety import Params, QuotaExceeded
 
 from . import mail, two_step
 from .forms import (
+    WORKSPACE_SUBMISSION_SALT,
     FamilyHomeForm,
     InviteMemberForm,
     PaletteForm,
@@ -69,15 +73,17 @@ from .services import (
     InviteAlreadyUsed,
     InviteRecipientLimited,
     accept_invitation,
+    can_create_workspace,
     confirm_email,
     connect_google_account,
     create_invite,
     email_row_for_token,
     email_verified,
-    get_family_context,
+    get_active_family_context,
     get_membership_from_token,
     invite_refusal,
     invite_url,
+    is_kid_account,
     password_changed,
     password_reset_completed,
     reissue_invite,
@@ -86,10 +92,13 @@ from .services import (
     renames_left,
     renew_email_verification,
     send_invitation_email,
+    set_active_workspace,
     signup_conflict,
     signup_notice,
     start_email_verification,
+    sync_active_workspace,
     user_for_google_account,
+    user_workspaces,
     verification_message,
 )
 
@@ -103,32 +112,85 @@ GOOGLE_LOGIN_SESSION_KEY = "google_login_oauth"
 WEEK_RANGE_DAYS = 5 * 366
 
 
+def _workspace_token_nonce(raw_token, user):
+    if not raw_token:
+        return None
+    try:
+        data = signing.loads(raw_token, salt=WORKSPACE_SUBMISSION_SALT, max_age=3600)
+    except (signing.BadSignature, TypeError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("user") != user.pk:
+        return None
+    nonce = data.get("nonce")
+    return nonce if isinstance(nonce, str) and nonce else None
+
+
 @login_required
 @rate_limit("create_workspace")
 def create_workspace(request):
     """
-    Allow an authenticated user to create a family workspace.
-    The creator is automatically assigned as Primary Admin.
+    Allow an authenticated adult user to create a family workspace.
+    The creator is automatically assigned as Primary Admin of the new workspace
+    while retaining all existing workspace memberships and roles.
     """
-    # Only POST is turned away: events' page test still opens this form as a member.
-    if request.method == "POST" and get_family_context(request.user) is not None:
-        messages.info(request, "You already belong to a family.")
+    if is_kid_account(request.user):
+        if request.method == "POST":
+            raise PermissionDenied(
+                "Only parents and adults can create a family workspace."
+            )
+        messages.info(request, "Only parents and adults can create a family workspace.")
         return redirect("accounts:dashboard")
 
     if request.method == "POST":
-        form = WorkspaceForm(request.POST)
+        form = WorkspaceForm(request.POST, user=request.user)
 
         if form.is_valid():
+            nonce = _workspace_token_nonce(
+                form.cleaned_data.get("submission_token"), request.user
+            )
+            token_map = request.session.get("workspace_submission_map") or {}
+            if nonce and nonce in token_map:
+                existing = (
+                    family_workspaces(request.user).filter(pk=token_map[nonce]).first()
+                )
+                if existing is not None:
+                    set_active_workspace(request, existing)
+                    return redirect(
+                        "accounts:workspace_detail",
+                        workspace_id=existing.id,
+                    )
+
             try:
                 with transaction.atomic():
                     # Lock the user so a double click can't create two families.
                     get_user_model().objects.select_for_update().get(pk=request.user.pk)
-                    if get_family_context(request.user) is not None:
-                        messages.info(request, "You already belong to a family.")
-                        return redirect("accounts:dashboard")
+                    recent_duplicate = (
+                        Workspace.objects.filter(
+                            primary_admin=request.user,
+                            name=form.cleaned_data["name"],
+                            created_at__gte=timezone.now() - timedelta(seconds=10),
+                        )
+                        .order_by("-created_at")
+                        .first()
+                    )
+                    if recent_duplicate is not None:
+                        set_active_workspace(request, recent_duplicate)
+                        return redirect(
+                            "accounts:workspace_detail",
+                            workspace_id=recent_duplicate.id,
+                        )
                     workspace = form.save(commit=False)
                     workspace.primary_admin = request.user
                     workspace.save()
+
+                set_active_workspace(request, workspace)
+                if nonce:
+                    token_map = {**token_map, nonce: str(workspace.id)}
+                    # Keep only the latest 10 submission tokens in session.
+                    if len(token_map) > 10:
+                        for old_key in list(token_map)[:-10]:
+                            token_map.pop(old_key, None)
+                    request.session["workspace_submission_map"] = token_map
 
                 return redirect(
                     "accounts:workspace_detail",
@@ -141,13 +203,75 @@ def create_workspace(request):
                     "Workspace creation failed. Please try again.",
                 )
     else:
-        form = WorkspaceForm()
+        form = WorkspaceForm(user=request.user)
 
     return render(
         request,
         "accounts/create_workspace.html",
         {"form": form},
     )
+
+
+_WORKSPACE_SCOPED_PATTERNS = (
+    (re.compile(r"^/events/workspaces/([0-9a-f-]+)/$"), "events:workspace_list", False),
+    (
+        re.compile(r"^/events/workspaces/([0-9a-f-]+)/(?:new|create)/$"),
+        "events:workspace_create",
+        True,
+    ),
+    (re.compile(r"^/chat/([0-9a-f-]+)/$"), "chat:workspace_chat", False),
+    (re.compile(r"^/checklists/workspaces?/([0-9a-f-]+)/$"), "checklists:list", False),
+    (
+        re.compile(r"^/accounts/workspaces/([0-9a-f-]+)/$"),
+        "accounts:workspace_detail",
+        "admin",
+    ),
+    (
+        re.compile(r"^/accounts/workspaces/([0-9a-f-]+)/members/$"),
+        "accounts:manage_members",
+        "admin",
+    ),
+)
+
+
+def _redirect_for_switched_workspace(request, workspace, next_url):
+    if next_url:
+        parsed = urlsplit(next_url)
+        for pattern, view_name, access_level in _WORKSPACE_SCOPED_PATTERNS:
+            if pattern.match(parsed.path):
+                if (
+                    access_level == "admin"
+                    and workspace.primary_admin_id != request.user.pk
+                ):
+                    return reverse("accounts:dashboard")
+                if access_level is True and (
+                    not family_workspaces(request.user, caregivers_only=True)
+                    .filter(pk=workspace.pk)
+                    .exists()
+                ):
+                    return reverse("accounts:dashboard")
+                target = reverse(view_name, args=[workspace.pk])
+                return f"{target}?{parsed.query}" if parsed.query else target
+        return next_url
+    return reverse("accounts:dashboard")
+
+
+@login_required
+@require_POST
+def switch_workspace(request):
+    """Switch the authenticated user's active workspace after verifying access."""
+    try:
+        raw_id = Params(request.POST).token(
+            "workspace_id", r"[0-9a-fA-F-]+", 64, default=""
+        )
+        target_id = uuid.UUID(raw_id)
+    except (BadRequest, ValueError, TypeError, AttributeError):
+        return HttpResponse(status=404)
+
+    workspace = get_object_or_404(family_workspaces(request.user), pk=target_id)
+    set_active_workspace(request, workspace)
+    next_url = Params(request.POST, request).next_url("next", "")
+    return redirect(_redirect_for_switched_workspace(request, workspace, next_url))
 
 
 @login_required
@@ -164,6 +288,8 @@ def workspace_detail(request, workspace_id):
 
     if workspace.primary_admin_id != request.user.pk:
         raise PermissionDenied("You do not have permission to access this workspace.")
+
+    sync_active_workspace(request, workspace)
 
     calendar_connection = (
         request.user.calendar_connections.filter(
@@ -197,9 +323,9 @@ def workspace_detail(request, workspace_id):
 @login_required
 def dashboard(request):
     """
-    Show the parent or kid dashboard for the user's family workspace.
+    Show the parent or kid dashboard for the user's active family workspace.
     """
-    family = get_family_context(request.user)
+    family = get_active_family_context(request)
 
     if family is None:
         return redirect("accounts:create_workspace")
@@ -1019,13 +1145,17 @@ def profile(request):
         password_form = result
 
     identity = GoogleIdentity.objects.filter(user=request.user).first()
+    family = get_active_family_context(request)
+    workspaces = user_workspaces(request.user)
     return render(
         request,
         "accounts/profile.html",
         {
             "username_form": username_form,
             "password_form": password_form,
-            "family": get_family_context(request.user),
+            "family": family,
+            "workspaces": workspaces,
+            "can_create_workspace": can_create_workspace(request.user),
             "google_identity": identity if identity and identity.is_active else None,
             "google_revoked": bool(identity and not identity.is_active),
             "google_sign_in": google_sign_in_enabled(),

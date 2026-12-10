@@ -189,18 +189,23 @@ class OcrBoundsTests(Base):
 
 
 class OcrAvailabilityTests(Base):
-    def test_scan_tab_hidden_without_tesseract(self):
+    def test_scan_tab_shows_unavailable_notice_without_tesseract(self):
         self.client.force_login(self.admin)
         with patch("events.views.ocr_available", return_value=False):
             response = self.client.get(self.create_url)
-        self.assertNotContains(response, "Scan Event")
+        self.assertContains(response, "Scan Event")
+        self.assertContains(response, "Document scanning is currently unavailable")
         self.assertNotContains(response, "data-ocr-panel")
+        self.assertNotContains(response, "data-ocr-url")
+        # Manual entry remains fully usable.
+        self.assertContains(response, "What are we planning?")
 
     def test_scan_tab_shown_with_tesseract(self):
         self.client.force_login(self.admin)
         with patch("events.views.ocr_available", return_value=True):
             response = self.client.get(self.create_url)
         self.assertContains(response, "Scan Event")
+        self.assertContains(response, "data-ocr-panel")
 
     def test_endpoint_still_answers_cleanly_when_missing(self):
         self.client.force_login(self.admin)

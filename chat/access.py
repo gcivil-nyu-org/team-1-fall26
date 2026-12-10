@@ -64,8 +64,8 @@ def authorized_sockets(workspace_id, sockets):
         .filter(
             Q(created_workspaces__pk=workspace_id)
             | Q(
-                membership__workspace_id=workspace_id,
-                membership__accepted_at__isnull=False,
+                memberships__workspace_id=workspace_id,
+                memberships__accepted_at__isnull=False,
             )
         )
         .distinct()

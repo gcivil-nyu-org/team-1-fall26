@@ -81,10 +81,10 @@ class Membership(models.Model):
         related_name="memberships",
     )
 
-    user = models.OneToOneField(
+    user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
-        related_name="membership",
+        related_name="memberships",
     )
 
     role = models.CharField(max_length=10, choices=Role.choices)
@@ -117,6 +117,12 @@ class Membership(models.Model):
 
     class Meta:
         ordering = ["role", "invited_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace", "user"],
+                name="one_membership_per_user_workspace",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.user} ({self.get_role_display()}) in {self.workspace}"

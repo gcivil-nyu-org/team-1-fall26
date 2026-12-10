@@ -9,6 +9,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from accounts.models import Workspace
+from accounts.services import sync_active_workspace
 from events.models import Event
 from events.access import family_events
 from events.timeline import family_members, participants_in_order
@@ -59,6 +60,7 @@ def _event_member(event, members):
 @login_required
 def checklist_list(request, workspace_id):
     workspace = get_viewable_workspace(request.user, workspace_id)
+    sync_active_workspace(request, workspace)
 
     checklists = (
         viewable_checklists(request.user)

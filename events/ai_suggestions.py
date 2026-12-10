@@ -14,6 +14,7 @@ from . import upstream
 
 # Groq API configuration
 API_URL = "https://api.groq.com/openai/v1/responses"
+MODELS_URL = "https://api.groq.com/openai/v1/models"
 
 logger = logging.getLogger(__name__)
 
@@ -24,12 +25,81 @@ DEFAULT_MODEL = "openai/gpt-oss-20b"
 # Groq answers in a few seconds; nginx and Daphne give up at 60. The whole call, body
 # included, ends after 25 seconds, and the answer is small.
 DEADLINE = upstream.Deadline(3.05, 20, total=25, max_bytes=256 * 1024)
+READINESS_DEADLINE = upstream.Deadline(3.05, 5, total=8, max_bytes=256 * 1024)
 BREAKER = "groq"
 
 
+def configured_model():
+    """Return the configured Groq event model or the default production model."""
+    return (os.environ.get("GROQ_EVENT_MODEL") or "").strip() or DEFAULT_MODEL
+
+
 def ai_enabled():
-    """True when a Groq key is set; without one the AI panel stays hidden."""
-    return bool(os.environ.get("GROQ_API_KEY"))
+    """True when a Groq key is configured on the server."""
+    return bool((os.environ.get("GROQ_API_KEY") or "").strip())
+
+
+def ai_runtime_status(*, probe=False):
+    """Report Groq configuration and optional upstream reachability without secrets."""
+    model = configured_model()
+    api_key = (os.environ.get("GROQ_API_KEY") or "").strip()
+    if not api_key:
+        return {
+            "ready": False,
+            "configured": False,
+            "model": model,
+            "endpoint": API_URL,
+            "error": "GROQ_API_KEY is not configured",
+        }
+    if not probe:
+        return {
+            "ready": True,
+            "configured": True,
+            "model": model,
+            "endpoint": API_URL,
+            "error": "",
+        }
+    try:
+        response = requests.get(
+            f"{MODELS_URL}/{model}",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=READINESS_DEADLINE,
+            allow_redirects=False,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict) or payload.get("id") != model:
+            return {
+                "ready": False,
+                "configured": True,
+                "model": model,
+                "endpoint": API_URL,
+                "error": f"Groq model {model} was not confirmed by API",
+            }
+    except requests.HTTPError as exc:
+        status_code = exc.response.status_code if exc.response is not None else None
+        return {
+            "ready": False,
+            "configured": True,
+            "model": model,
+            "endpoint": API_URL,
+            "error": f"Groq API returned HTTP {status_code or 'error'}",
+        }
+    except (requests.RequestException, ValueError) as exc:
+        return {
+            "ready": False,
+            "configured": True,
+            "model": model,
+            "endpoint": API_URL,
+            "error": f"Groq API check failed: {type(exc).__name__}",
+        }
+    return {
+        "ready": True,
+        "configured": True,
+        "model": model,
+        "endpoint": API_URL,
+        "error": "",
+    }
 
 
 # Structured output schema for event extraction
@@ -169,7 +239,7 @@ def generate_event_suggestion(
         raise EventSuggestionError("Describe the event in 10 to 2000 characters.")
 
     # Read the API key from environment variables
-    api_key = os.environ.get("GROQ_API_KEY")
+    api_key = (os.environ.get("GROQ_API_KEY") or "").strip()
 
     if not api_key:
         # Not an error: the panel is hidden without a key, so only a forged request
@@ -224,10 +294,7 @@ def generate_event_suggestion(
     )
 
     payload = {
-        "model": os.environ.get(
-            "GROQ_EVENT_MODEL",
-            DEFAULT_MODEL,
-        ),
+        "model": configured_model(),
         "instructions": instructions,
         # The description goes in as one JSON string: a line break or an invisible
         # character in it can't start a header line of its own.

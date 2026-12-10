@@ -252,3 +252,29 @@ class AIEventSuggestionViewTests(TestCase):
         self.assertFalse(form.initial.get("end_time"))
 
         self.assertEqual(Event.objects.count(), 0)
+
+    def test_unavailable_status_shown_when_groq_key_missing(self):
+        self.client.force_login(self.caregiver)
+        with patch("events.views.ai_enabled", return_value=False):
+            response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Create an event with AI")
+        self.assertContains(response, "AI suggestions are unavailable right now.")
+        self.assertNotContains(response, "Describe your event")
+
+    def test_invalid_timezone_shows_validation_error_without_calling_ai(self):
+        self.client.force_login(self.caregiver)
+        with patch("events.views.ai_enabled", return_value=True), patch(
+            "events.views.generate_event_suggestion"
+        ) as mock_ai:
+            response = self.client.post(
+                self.url,
+                {
+                    "action": "generate_suggestion",
+                    "description": "Soccer practice tomorrow from 4 PM to 5 PM.",
+                    "timezone": "Invalid/Timezone",
+                },
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Choose a valid timezone.")
+        mock_ai.assert_not_called()

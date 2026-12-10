@@ -2,6 +2,7 @@ import hashlib
 import logging
 import secrets
 import unicodedata
+import uuid
 from datetime import timedelta
 
 from django.conf import settings
@@ -11,7 +12,7 @@ from django.core import signing
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.mail import EmailMessage, send_mail
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F
+from django.db.models import Count, F, Q
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
@@ -29,7 +30,14 @@ from syncmily.safety import (
     is_reserved_username,
 )
 
-from .models import EmailAddress, GoogleIdentity, Membership, UsernameHistory, Workspace
+from .models import (
+    EmailAddress,
+    GoogleIdentity,
+    MemberColor,
+    Membership,
+    UsernameHistory,
+    Workspace,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -161,50 +169,110 @@ def remove_member(*, workspace, removed_by, membership_id):
         user = membership.user
         if user.pk in (workspace.primary_admin_id, removed_by.pk):
             raise PermissionError("The primary admin can't be removed.")
-        if Workspace.objects.filter(primary_admin=user).exists():
-            raise PermissionError("This person runs another family.")
 
         admin_id = workspace.primary_admin_id
-        tokens = []
-        for connection in user.calendar_connections.defer(
-            "access_token", "refresh_token"
-        ):
-            try:
-                tokens.append(connection.refresh_token or connection.access_token)
-            except ImproperlyConfigured:  # a token we can't read can't be revoked
-                continue
-        Event.objects.filter(created_by=user, source=Event.Source.GOOGLE).delete()
-        # A plan only this person was part of would read as a whole-family plan once
-        # they are gone. Mark it, so kids never see it (parents still do).
-        only_this_person = (
-            Event.objects.filter(
-                pk__in=Event.participants.through.objects.filter(user=user).values(
-                    "event_id"
-                )
-            )
-            .annotate(people=Count("participants"))
-            .filter(people=1)
-            .values("pk")
-        )
-        Event.objects.filter(pk__in=only_this_person).update(
-            private_after_removal=True, version=F("version") + 1
-        )
-        Event.objects.filter(created_by=user).update(
-            created_by_id=admin_id, version=F("version") + 1
-        )
-        Checklist.objects.filter(created_by=user).update(
-            created_by_id=admin_id, version=F("version") + 1
-        )
-        Membership.objects.filter(invited_by=user).update(invited_by_id=admin_id)
         name = (user.first_name or "").strip() or user.get_username()
         removed_id = user.pk
-        user.delete()
+        has_other_workspaces = (
+            Workspace.objects.filter(primary_admin=user)
+            .exclude(pk=workspace.pk)
+            .exists()
+            or Membership.objects.filter(user=user)
+            .exclude(workspace=workspace)
+            .exists()
+        )
+        tokens = []
 
-        # Revoke at Google only once the account is really gone.
-        for token in filter(None, tokens):
-            transaction.on_commit(lambda token=token: google.revoke(token))
-        # Close their open chat sockets with 4403 once the removal is final.
-        transaction.on_commit(lambda: revoke_user_sockets(removed_id))
+        if has_other_workspaces:
+            from chat.models import ChatMessage
+            from events.models import TripStart
+
+            for connection in user.calendar_connections.filter(
+                workspace=workspace
+            ).defer("access_token", "refresh_token"):
+                try:
+                    tokens.append(connection.refresh_token or connection.access_token)
+                except ImproperlyConfigured:
+                    continue
+            Event.objects.filter(
+                workspace=workspace, created_by=user, source=Event.Source.GOOGLE
+            ).delete()
+            conn_qs = user.calendar_connections.filter(workspace=workspace)
+            Event.objects.filter(calendar_connection__in=conn_qs).delete()
+            conn_qs._raw_delete(conn_qs.db)
+            only_this_person = (
+                Event.objects.filter(
+                    workspace=workspace,
+                    pk__in=Event.participants.through.objects.filter(
+                        user=user, event__workspace=workspace
+                    ).values("event_id"),
+                )
+                .annotate(people=Count("participants"))
+                .filter(people=1)
+                .values("pk")
+            )
+            Event.objects.filter(pk__in=only_this_person).update(
+                private_after_removal=True, version=F("version") + 1
+            )
+            Event.participants.through.objects.filter(
+                user=user, event__workspace=workspace
+            ).delete()
+            Event.objects.filter(workspace=workspace, created_by=user).update(
+                created_by_id=admin_id, version=F("version") + 1
+            )
+            Checklist.objects.filter(workspace=workspace, created_by=user).update(
+                created_by_id=admin_id, version=F("version") + 1
+            )
+            Membership.objects.filter(workspace=workspace, invited_by=user).update(
+                invited_by_id=admin_id
+            )
+            MemberColor.objects.filter(workspace=workspace, user=user).delete()
+            TripStart.objects.filter(event__workspace=workspace, user=user).delete()
+            ChatMessage.objects.filter(workspace=workspace, sender=user).delete()
+            membership.delete()
+            for token in filter(None, tokens):
+                transaction.on_commit(lambda token=token: google.revoke(token))
+            transaction.on_commit(
+                lambda: revoke_user_sockets(removed_id, workspace_id=workspace.pk)
+            )
+        else:
+            for connection in user.calendar_connections.defer(
+                "access_token", "refresh_token"
+            ):
+                try:
+                    tokens.append(connection.refresh_token or connection.access_token)
+                except ImproperlyConfigured:  # a token we can't read can't be revoked
+                    continue
+            Event.objects.filter(created_by=user, source=Event.Source.GOOGLE).delete()
+            # A plan only this person was part of would read as a whole-family plan once
+            # they are gone. Mark it, so kids never see it (parents still do).
+            only_this_person = (
+                Event.objects.filter(
+                    pk__in=Event.participants.through.objects.filter(user=user).values(
+                        "event_id"
+                    )
+                )
+                .annotate(people=Count("participants"))
+                .filter(people=1)
+                .values("pk")
+            )
+            Event.objects.filter(pk__in=only_this_person).update(
+                private_after_removal=True, version=F("version") + 1
+            )
+            Event.objects.filter(created_by=user).update(
+                created_by_id=admin_id, version=F("version") + 1
+            )
+            Checklist.objects.filter(created_by=user).update(
+                created_by_id=admin_id, version=F("version") + 1
+            )
+            Membership.objects.filter(invited_by=user).update(invited_by_id=admin_id)
+            user.delete()
+
+            # Revoke at Google only once the account is really gone.
+            for token in filter(None, tokens):
+                transaction.on_commit(lambda token=token: google.revoke(token))
+            # Close their open chat sockets with 4403 once the removal is final.
+            transaction.on_commit(lambda: revoke_user_sockets(removed_id))
 
     logger.info(
         "Member %s removed from workspace %s by %s",
@@ -482,29 +550,154 @@ def purge_stale_invites(now=None):
     return invites, accounts
 
 
-def get_family_context(user):
+ACTIVE_WORKSPACE_SESSION_KEY = "active_workspace_id"
+
+
+def is_kid_account(user):
+    """True when the account holds any kid membership (blocks workspace creation)."""
+    if not getattr(user, "is_authenticated", False):
+        return False
+    return Membership.objects.filter(user=user, role=Membership.Role.KID).exists()
+
+
+def can_create_workspace(user):
+    """Adult active accounts may create workspaces; child accounts cannot."""
+    return (
+        getattr(user, "is_authenticated", False)
+        and getattr(user, "is_active", False)
+        and not is_kid_account(user)
+    )
+
+
+def user_workspaces(user):
+    """All workspaces this user belongs to, with their role in each."""
+    if not getattr(user, "is_authenticated", False) or not getattr(
+        user, "is_active", False
+    ):
+        return []
+    workspaces = list(
+        Workspace.objects.filter(
+            Q(primary_admin=user)
+            | Q(memberships__user=user, memberships__accepted_at__isnull=False)
+        )
+        .distinct()
+        .order_by("created_at", "pk")
+    )
+    if not workspaces:
+        return []
+    roles_by_ws = dict(
+        Membership.objects.filter(
+            user=user,
+            workspace__in=workspaces,
+            accepted_at__isnull=False,
+        ).values_list("workspace_id", "role")
+    )
+    entries = []
+    for ws in workspaces:
+        is_admin = ws.primary_admin_id == user.pk
+        role = (
+            Membership.Role.PARENT
+            if is_admin
+            else roles_by_ws.get(ws.pk, Membership.Role.KID)
+        )
+        if is_admin:
+            role_label = "Primary admin"
+        elif role == Membership.Role.PARENT:
+            role_label = "Secondary admin"
+        else:
+            role_label = "Kid"
+        entries.append(
+            {
+                "workspace": ws,
+                "role": role,
+                "is_primary_admin": is_admin,
+                "role_label": role_label,
+            }
+        )
+    return entries
+
+
+def _context_for_workspace(user, workspace):
+    if workspace.primary_admin_id == user.pk:
+        return {
+            "workspace": workspace,
+            "role": Membership.Role.PARENT,
+            "is_primary_admin": True,
+        }
+    membership = (
+        Membership.objects.filter(
+            workspace=workspace,
+            user=user,
+            accepted_at__isnull=False,
+        )
+        .only("role")
+        .first()
+    )
+    if membership is None:
+        return None
+    return {
+        "workspace": workspace,
+        "role": membership.role,
+        "is_primary_admin": False,
+    }
+
+
+def get_family_context(user, workspace_id=None):
     """
-    Work out which workspace a user belongs to and their role in it.
+    Work out which workspace a user is currently operating in and their role in it.
     Returns None if the user has no workspace yet.
 
-    Only a confirmed membership counts, like every other family gate
-    (finding dashboard-ignores-accepted-at).
+    Only a confirmed membership (or primary_admin ownership) counts, like every
+    other family gate (finding dashboard-ignores-accepted-at).
     """
+    if not getattr(user, "is_authenticated", False) or not getattr(
+        user, "is_active", False
+    ):
+        return None
+
+    if workspace_id is not None:
+        try:
+            target_id = uuid.UUID(str(workspace_id))
+        except (ValueError, TypeError, AttributeError):
+            target_id = None
+        if target_id is not None:
+            workspace = (
+                Workspace.objects.filter(pk=target_id)
+                .filter(
+                    Q(primary_admin=user)
+                    | Q(
+                        memberships__user=user,
+                        memberships__accepted_at__isnull=False,
+                    )
+                )
+                .distinct()
+                .first()
+            )
+            if workspace is not None:
+                return _context_for_workspace(user, workspace)
+
     membership = (
         Membership.objects.select_related("workspace")
         .filter(user=user, accepted_at__isnull=False)
+        .order_by("accepted_at", "pk")
         .first()
     )
 
     if membership:
         return {
             "workspace": membership.workspace,
-            "role": membership.role,
-            "is_primary_admin": False,
+            "role": (
+                Membership.Role.PARENT
+                if membership.workspace.primary_admin_id == user.pk
+                else membership.role
+            ),
+            "is_primary_admin": membership.workspace.primary_admin_id == user.pk,
         }
 
     workspace = (
-        Workspace.objects.filter(primary_admin=user).order_by("created_at").first()
+        Workspace.objects.filter(primary_admin=user)
+        .order_by("created_at", "pk")
+        .first()
     )
 
     if workspace:
@@ -515,6 +708,41 @@ def get_family_context(user):
         }
 
     return None
+
+
+def set_active_workspace(request, workspace):
+    """Store the user's verified active workspace ID in the session."""
+    if workspace is None:
+        request.session.pop(ACTIVE_WORKSPACE_SESSION_KEY, None)
+    else:
+        request.session[ACTIVE_WORKSPACE_SESSION_KEY] = str(workspace.pk)
+
+
+def get_active_family_context(request):
+    """Return the active workspace context from session, validated against DB access."""
+    user = getattr(request, "user", None)
+    stored_id = request.session.get(ACTIVE_WORKSPACE_SESSION_KEY)
+    family = get_family_context(user, workspace_id=stored_id)
+    if stored_id is not None:
+        resolved_id = str(family["workspace"].pk) if family else None
+        if resolved_id != stored_id:
+            if resolved_id is None:
+                request.session.pop(ACTIVE_WORKSPACE_SESSION_KEY, None)
+            else:
+                request.session[ACTIVE_WORKSPACE_SESSION_KEY] = resolved_id
+    return family
+
+
+def sync_active_workspace(request, workspace):
+    """Sync active workspace in session when a multi-workspace user opens one."""
+    if workspace is None:
+        return
+    desired = str(workspace.pk)
+    current = request.session.get(ACTIVE_WORKSPACE_SESSION_KEY)
+    if current == desired:
+        return
+    if current is not None or len(user_workspaces(request.user)) > 1:
+        request.session[ACTIVE_WORKSPACE_SESSION_KEY] = desired
 
 
 # --- Usernames (spec 3.2) ------------------------------------------------------------

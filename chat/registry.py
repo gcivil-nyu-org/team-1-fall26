@@ -106,16 +106,20 @@ def user_sockets(user_id):
         return [_by_channel[name] for name in _by_user.get(user_id, ())]
 
 
-def revoke_user_sockets(user_id, session_key=None):
+def revoke_user_sockets(user_id, session_key=None, workspace_id=None):
     """Close a person's open chat sockets with 4403, at once.
 
     With session_key, only the sockets that session opened close (sign-out on one
-    device). Safe to call from any thread: the close runs on each socket's own event
-    loop. Returns how many sockets were asked to close.
+    device). With workspace_id, only sockets for that workspace close. Safe to call
+    from any thread: the close runs on each socket's own event loop. Returns how many
+    sockets were asked to close.
     """
+    target_workspace = str(workspace_id) if workspace_id is not None else None
     asked = 0
     for socket in user_sockets(user_id):
         if session_key is not None and socket.session_key != session_key:
+            continue
+        if target_workspace is not None and socket.workspace_id != target_workspace:
             continue
         if socket.loop is None or socket.revoke is None:
             continue
