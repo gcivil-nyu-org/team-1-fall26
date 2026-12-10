@@ -73,6 +73,13 @@
                 {% endif %}
 
                     <div class="row"><div class="grow"><b>Getting there</b><small>{{ event.get_transport_mode_display }}</small></div></div>
+                {% else %}
+                    <div class="row">
+                        <div class="grow">
+                            <b>Where</b>
+                            <small>No location set. Add a location to enable map directions.{% if can_edit %} <a href="{% url 'events:edit' event.pk %}" data-dialog>Add location</a>{% endif %}</small>
+                        </div>
+                    </div>
                 {% endif %}
                 {% if event.workspace_id %}<div class="row"><div class="grow"><b>Drivers</b><small>{% if event.requires_transport %}{% include "events/_driver_summary.html" %}{% else %}No transportation requested{% endif %}</small></div></div>{% endif %}
                 <div class="row"><div class="grow"><b>Who can see it</b><small>{% if not event.workspace_id %}Only you{% elif people and kid_included %}Parents in {{ event.workspace.name }} and kids included in this event{% elif people %}Parents in {{ event.workspace.name }}{% elif event.private_after_removal %}Parents in {{ event.workspace.name }}{% elif event.source == 'google' %}Parents in {{ event.workspace.name }} and the person who imported it{% else %}Everyone in {{ event.workspace.name }}{% endif %}</small></div></div>

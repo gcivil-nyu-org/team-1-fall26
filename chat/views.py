@@ -4,6 +4,7 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
+from accounts.services import sync_active_workspace
 from events.access import family_events
 from events.templatetags.paint import initial, person
 from events.timeline import family_members, participants_in_order
@@ -39,6 +40,7 @@ def workspace_chat(request, workspace_id):
         accessible_workspaces(request.user),
         pk=workspace_id,
     )
+    sync_active_workspace(request, workspace)
 
     chat_messages = get_household_messages(
         user=request.user,
@@ -91,6 +93,7 @@ def message_page(request, workspace_id):
         accessible_workspaces(request.user),
         pk=workspace_id,
     )
+    sync_active_workspace(request, workspace)
     params = Params(request.GET)
     try:
         before_id = params.int("before", 0, 2**63 - 1)

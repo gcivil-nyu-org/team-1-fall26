@@ -1112,6 +1112,10 @@ def route_table(w):
             r("accounts:create_workspace"),
             {"name": "csrf-sweep"},
         ),
+        "accounts:switch_workspace": (
+            r("accounts:switch_workspace"),
+            {"workspace_id": str(ws)},
+        ),
         "accounts:workspace_detail": (r("accounts:workspace_detail", args=[ws]), {}),
         "accounts:manage_members": (
             r("accounts:manage_members", args=[ws]),

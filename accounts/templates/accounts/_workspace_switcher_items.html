@@ -1,0 +1,18 @@
+<div class="ws-options">
+    {% for item in shell.workspaces %}
+        <form method="post" action="{{ shell.switch_workspace_url }}">
+            {% csrf_token %}
+            <input type="hidden" name="workspace_id" value="{{ item.workspace.pk }}">
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button type="submit" class="ws-option" aria-pressed="{% if item.is_current %}true{% else %}false{% endif %}">
+                <span class="ws-text">
+                    <span class="ws-name" translate="no">{{ item.workspace.name }}</span>
+                    <small class="ws-role">{{ item.role_label }}</small>
+                </span>
+            </button>
+        </form>
+    {% endfor %}
+</div>
+{% if shell.can_create_workspace %}
+    <a class="ws-create" href="{{ shell.create_workspace_url }}">{% if shell.workspaces %}+ Create new family{% else %}+ Start a family{% endif %}</a>
+{% endif %}

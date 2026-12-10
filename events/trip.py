@@ -233,13 +233,15 @@ def event_zone(event):
 
 def previous_event(event, user):
     """The viewer's last located plan that ends before this one starts, same day
-    (the day in the event's own time zone)."""
+    (the day in the event's own time zone), scoped to the same workspace."""
     day_start = timezone.localtime(event.starts_at, event_zone(event)).replace(
         hour=0, minute=0, second=0, microsecond=0
     )
+    candidates = family_events(user)
+    if event.workspace_id is not None:
+        candidates = candidates.filter(workspace_id=event.workspace_id)
     candidates = (
-        family_events(user)
-        .filter(
+        candidates.filter(
             Q(participants=user) | Q(participants__isnull=True),
             starts_at__gte=day_start,
             ends_at__lte=event.starts_at,

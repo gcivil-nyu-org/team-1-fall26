@@ -1,5 +1,6 @@
 import re
 import unicodedata
+import uuid
 
 from django import forms
 from django.contrib.auth import get_user_model
@@ -9,6 +10,7 @@ from django.contrib.auth.forms import (
     UserCreationForm,
     UsernameField,
 )
+from django.core import signing
 from django.core.mail import EmailMultiAlternatives
 from django.core.validators import MaxLengthValidator
 from django.template import loader
@@ -49,7 +51,12 @@ def check_username_not_reserved(username):
 clean_display_text = clean_visible_text
 
 
+WORKSPACE_SUBMISSION_SALT = "accounts.create_workspace"
+
+
 class WorkspaceForm(SafeFormMixin, forms.ModelForm):
+    submission_token = forms.CharField(widget=forms.HiddenInput, required=False)
+
     class Meta:
         model = Workspace
         fields = ["name"]
@@ -65,6 +72,14 @@ class WorkspaceForm(SafeFormMixin, forms.ModelForm):
                 }
             ),
         }
+
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if user is not None and not self.is_bound:
+            self.fields["submission_token"].initial = signing.dumps(
+                {"user": user.pk, "nonce": uuid.uuid4().hex},
+                salt=WORKSPACE_SUBMISSION_SALT,
+            )
 
     def clean_name(self):
         name = clean_display_text(self.cleaned_data["name"])

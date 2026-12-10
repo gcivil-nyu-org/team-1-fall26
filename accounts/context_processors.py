@@ -9,12 +9,28 @@ from events.forms import EventScheduleForm
 from events.timeline import editable_members, family_members
 
 from .models import Membership, Workspace
-from .services import get_family_context
+from .services import (
+    can_create_workspace,
+    get_active_family_context,
+    user_workspaces,
+)
 
 
-def _shell(user):
-    family = get_family_context(user)
+def _shell(request):
+    user = request.user
+    family = get_active_family_context(request)
     workspace = family["workspace"] if family else None
+    workspaces = [
+        {
+            **entry,
+            "is_current": bool(workspace and entry["workspace"].pk == workspace.pk),
+        }
+        for entry in user_workspaces(user)
+    ]
+    current_entry = next(
+        (entry for entry in workspaces if entry["is_current"]),
+        None,
+    )
     me = None
     color_members = []
     if workspace:
@@ -50,8 +66,16 @@ def _shell(user):
                 reverse("accounts:set_my_palette", args=[workspace.pk]),
                 "My colors",
             )
+    allow_new_workspace = can_create_workspace(user)
     return {
         "workspace": workspace,
+        "workspaces": workspaces,
+        "current_workspace_role": current_entry["role_label"] if current_entry else "",
+        "can_create_workspace": allow_new_workspace,
+        "create_workspace_url": (
+            reverse("accounts:create_workspace") if allow_new_workspace else None
+        ),
+        "switch_workspace_url": reverse("accounts:switch_workspace"),
         "me": me,
         "week_url": reverse("accounts:dashboard"),
         # The header's date and time zone picker opens this schedule from any page.
@@ -111,4 +135,4 @@ def shell(request):
         return {"shell": None}
     # Lazy: pages that don't draw the shell (sign-in, health checks) never run these
     # queries.
-    return {"shell": SimpleLazyObject(lambda: _shell(user))}
+    return {"shell": SimpleLazyObject(lambda: _shell(request))}

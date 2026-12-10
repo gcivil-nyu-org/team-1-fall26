@@ -42,6 +42,23 @@
                     <button class="btn" type="submit">Save password</button>
                 </form>
             </details>
+            <div class="row setting-row">
+                <div class="grow">
+                    <b>Your families</b>
+                    {% if workspaces %}
+                        <small>
+                            {% for item in workspaces %}
+                                <span translate="no">{{ item.workspace.name }}</span> ({{ item.role_label }}){% if family and item.workspace.pk == family.workspace.pk %} · active{% endif %}{% if not forloop.last %}; {% endif %}
+                            {% endfor %}
+                        </small>
+                    {% else %}
+                        <small>Not in a family yet.</small>
+                    {% endif %}
+                </div>
+                {% if can_create_workspace %}
+                    <a class="btn btn-quiet" href="{% url 'accounts:create_workspace' %}">{% if workspaces %}Create new family{% else %}Start a family{% endif %}</a>
+                {% endif %}
+            </div>
             {% if request.user.email %}
                 <div class="row setting-row">
                     <div class="grow"><b>Email</b><small><span translate="no">{{ request.user.email }}</span>{% if not email_verified %}. Not confirmed yet: open the link we emailed you. Until then you can’t invite family members.{% endif %}</small></div>

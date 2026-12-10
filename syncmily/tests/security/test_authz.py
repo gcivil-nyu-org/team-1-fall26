@@ -1260,7 +1260,7 @@ class MassAssignmentAndForeignKeys(AuthzBase):
         )
         invited = get_user_model().objects.get(email="y@example.test")
         self.assertFalse(invited.is_staff or invited.is_superuser)
-        self.assertEqual(invited.membership.workspace_id, self.ws_a.pk)
+        self.assertEqual(invited.memberships.get().workspace_id, self.ws_a.pk)
 
     def test_control_profile_username_form_ignores_privilege_fields(self):
         self.login("kid").post(
