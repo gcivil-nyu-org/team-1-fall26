@@ -14,6 +14,13 @@ terminates HTTPS with a Let's Encrypt certificate (see `03_https.sh`).
   - lets nginx serve `/static/`;
   - points the load balancer health check at `/healthz/`;
   - keeps the environment at one instance.
+- `.platform/hooks/prebuild/01_tesseract.sh` installs Tesseract OCR (`5.5.4`)
+  with `eng` and `osd` language data on Amazon Linux 2023 when missing so the
+  Scan Event feature is available in production.
+- `.platform/hooks/postdeploy/05_ocr_readiness.sh` runs
+  `python manage.py check_ocr` inside the deployed virtualenv to log explicit
+  OCR runtime readiness (`OCR_READINESS=ready` vs `unavailable`). Set
+  `REQUIRE_OCR_READY=true` to fail deploys if OCR is unavailable.
 - `.platform/hooks/postdeploy/01_calendar_sync_timer.sh` installs a systemd
   timer that runs `python manage.py sync_calendars` every 15 minutes.
 - `.platform/hooks/postdeploy/04_purge_timer.sh` installs a nightly systemd
@@ -39,6 +46,10 @@ logging → Environment properties**. Never commit their values.
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | The Google OAuth client |
 | `GOOGLE_REDIRECT_URI` | `https://<site>/calendars/google/callback/`, also registered in Google Cloud |
 | `FIELD_ENCRYPTION_KEYS` | The production Fernet key. Losing it means everyone reconnects Google Calendar. |
+| `GROQ_API_KEY` | Optional server-side Groq API key for AI event suggestions (`check_ai` verifies it). |
+| `GROQ_EVENT_MODEL` | Optional Groq model override (defaults to `openai/gpt-oss-20b`). |
+| `GOOGLE_MAPS_API_KEY` | Optional Google Maps Platform key (Places + Routes). Leave unset to use free Photon + Transitous/open routing. |
+| `REQUIRE_OCR_READY` | Optional (`true`/`false`). Set `true` to fail Elastic Beanstalk deploys if `check_ocr` fails. |
 
 ## Deploy
 
