@@ -194,10 +194,12 @@ def remove_member(*, workspace, removed_by, membership_id):
                     tokens.append(connection.refresh_token or connection.access_token)
                 except ImproperlyConfigured:
                     continue
-            user.calendar_connections.filter(workspace=workspace).delete()
             Event.objects.filter(
                 workspace=workspace, created_by=user, source=Event.Source.GOOGLE
             ).delete()
+            conn_qs = user.calendar_connections.filter(workspace=workspace)
+            Event.objects.filter(calendar_connection__in=conn_qs).delete()
+            conn_qs._raw_delete(conn_qs.db)
             only_this_person = (
                 Event.objects.filter(
                     workspace=workspace,

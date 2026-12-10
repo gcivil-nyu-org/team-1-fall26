@@ -1300,6 +1300,42 @@ class OcrReadinessCommandTests(SimpleTestCase):
                 call_command("check_ocr", "--no-smoke-test", stderr=err)
         self.assertIn("OCR_READINESS=unavailable", err.getvalue())
 
+    def test_ocr_runtime_status_handles_version_and_smoke_test_errors(self):
+        with patch(
+            "events.services.event_ocr.shutil.which", return_value="/usr/bin/tesseract"
+        ), patch(
+            "events.services.event_ocr.pytesseract.get_tesseract_version",
+            side_effect=TesseractError(1, "broken"),
+        ):
+            status = ocr_runtime_status(smoke_test=False)
+        self.assertFalse(status["ready"])
+        self.assertIn("failed to query tesseract runtime", status["error"])
+
+        with patch(
+            "events.services.event_ocr.shutil.which", return_value="/usr/bin/tesseract"
+        ), patch(
+            "events.services.event_ocr.pytesseract.get_tesseract_version",
+            return_value="5.5.4",
+        ), patch(
+            "events.services.event_ocr.pytesseract.get_languages",
+            return_value=["eng", "osd"],
+        ):
+            with patch(
+                "events.services.event_ocr.scan_event_image",
+                side_effect=RuntimeError("smoke boom"),
+            ):
+                exc_status = ocr_runtime_status(smoke_test=True)
+            self.assertFalse(exc_status["ready"])
+            self.assertIn("OCR smoke test failed", exc_status["error"])
+
+            with patch(
+                "events.services.event_ocr.scan_event_image",
+                return_value={"status": "error", "event": {}},
+            ):
+                empty_status = ocr_runtime_status(smoke_test=True)
+            self.assertFalse(empty_status["ready"])
+            self.assertIn("no extracted event title", empty_status["error"])
+
 
 class ConcurrentOCRConnectionCleanupTests(TransactionTestCase):
     def setUp(self):
