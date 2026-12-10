@@ -163,3 +163,46 @@ class PlacesSearchTests(TestCase):
             )
 
         self.assertNotIn(b"secret-key", response.content)
+
+    def test_places_service_and_details_edge_cases(self):
+        with override_settings(GOOGLE_MAPS_API_KEY=""):
+            with self.assertRaises(places.PlacesUnavailable):
+                places.suggest("Times Square", "abc-123")
+            with self.assertRaises(places.PlacesUnavailable):
+                places.details(PLACE_ID, "abc-123")
+            disabled = self.client.post(
+                reverse("events:place_details"), {"id": PLACE_ID, "session": "abc-123"}
+            )
+            self.assertEqual(disabled.status_code, 503)
+
+        with override_settings(GOOGLE_MAPS_API_KEY="test-key"):
+            with mock.patch.object(
+                places.requests, "post", return_value=fake_response(["bad"])
+            ):
+                with self.assertRaises(places.PlacesUnavailable):
+                    places.suggest("Times Square", "abc-123")
+
+            mixed = {"suggestions": ["not-a-dict", *SUGGESTIONS["suggestions"]]}
+            with mock.patch.object(
+                places.requests, "post", return_value=fake_response(mixed)
+            ):
+                results = places.suggest("Times Square", "abc-123")
+                self.assertEqual(len(results), 1)
+
+            with mock.patch.object(
+                places.requests,
+                "get",
+                return_value=fake_response(
+                    {"location": {"latitude": True, "longitude": 999}}
+                ),
+            ):
+                self.assertIsNone(places.details(PLACE_ID, "abc-123"))
+
+            with mock.patch.object(
+                places.requests, "get", side_effect=requests.ConnectionError
+            ):
+                err_res = self.client.post(
+                    reverse("events:place_details"),
+                    {"id": PLACE_ID, "session": "abc-123"},
+                )
+                self.assertEqual(err_res.status_code, 503)

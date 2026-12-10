@@ -215,12 +215,12 @@ def create_workspace(request):
 _WORKSPACE_SCOPED_PATTERNS = (
     (re.compile(r"^/events/workspaces/([0-9a-f-]+)/$"), "events:workspace_list", False),
     (
-        re.compile(r"^/events/workspaces/([0-9a-f-]+)/create/$"),
+        re.compile(r"^/events/workspaces/([0-9a-f-]+)/(?:new|create)/$"),
         "events:workspace_create",
         True,
     ),
     (re.compile(r"^/chat/([0-9a-f-]+)/$"), "chat:workspace_chat", False),
-    (re.compile(r"^/checklists/workspace/([0-9a-f-]+)/$"), "checklists:list", False),
+    (re.compile(r"^/checklists/workspaces?/([0-9a-f-]+)/$"), "checklists:list", False),
     (
         re.compile(r"^/accounts/workspaces/([0-9a-f-]+)/$"),
         "accounts:workspace_detail",

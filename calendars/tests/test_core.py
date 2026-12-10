@@ -331,6 +331,38 @@ class GoogleConnectionViewTests(TestCase):
             CalendarConnection.objects.get(user=self.user).refresh_token, "1//second"
         )
 
+    def test_reconnecting_for_another_workspace_drops_prior_imported_events(self):
+        self.start_connection()
+        self.callback({"state": "state-123", "code": "auth-code"})
+        conn = CalendarConnection.objects.get(user=self.user)
+        now = datetime(2026, 10, 20, 12, 0, tzinfo=timezone.utc)
+        Event.objects.create(
+            workspace=self.workspace,
+            created_by=self.user,
+            title="Old Workspace Google Event",
+            starts_at=now,
+            ends_at=now + timedelta(hours=1),
+            source=Event.Source.GOOGLE,
+            calendar_connection=conn,
+            external_id="gcal-evt-1",
+        )
+        other_ws = Workspace.objects.create(name="Second Home", primary_admin=self.user)
+        with patch("calendars.views.google.authorization_url") as auth_url:
+            auth_url.return_value = (
+                "https://accounts.google.com/consent",
+                "state-456",
+                "verifier-2",
+            )
+            self.client.post(reverse("calendars:google_connect", args=[other_ws.pk]))
+        self.callback({"state": "state-456", "code": "auth-code-2"})
+        conn.refresh_from_db()
+        self.assertEqual(conn.workspace, other_ws)
+        self.assertFalse(
+            Event.objects.filter(
+                workspace=self.workspace, external_id="gcal-evt-1"
+            ).exists()
+        )
+
     def test_callback_rejects_a_mismatched_state(self):
         self.start_connection()
         response, exchange_code = self.callback(
