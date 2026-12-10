@@ -21,6 +21,7 @@ from django.utils.cache import patch_cache_control
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
 from accounts.models import MemberColor
+from accounts.services import sync_active_workspace
 from syncmily.localtime import localtime_or_utc
 from syncmily.errors import json_endpoint, json_error
 from syncmily.limits import RATES, RENDER
@@ -334,6 +335,7 @@ def create_event(request, workspace_id=None):
                 if workspace
                 else reverse("events:create")
             ),
+            "ocr_enabled": can_save and ocr_available(),
             "ocr_scan_url": (
                 reverse("events:scan_ocr", args=[workspace.pk])
                 if can_save and ocr_available()
@@ -760,6 +762,7 @@ def event_list(request, workspace_id=None):
     workspace = None
     if workspace_id is not None:
         workspace = get_object_or_404(family_workspaces(request.user), pk=workspace_id)
+        sync_active_workspace(request, workspace)
     accessible_events = family_events(request.user)
     if workspace:
         accessible_events = accessible_events.filter(workspace=workspace)
@@ -1195,6 +1198,20 @@ def change_event_time(request, pk):
         messages.error(request, "The new time couldn't be saved. Please try again.")
     else:
         messages.success(request, "Time changed.")
+        travel_checks = find_travel_checks(current, list(current.participants.all()))
+        insufficient = [
+            check for check in travel_checks if check.status == "insufficient"
+        ]
+        if insufficient:
+            first_check = insufficient[0]
+            messages.warning(
+                request,
+                f"Travel time warning: {first_check.participant.username} has "
+                f"{first_check.available_minutes} minute(s) between "
+                f"'{first_check.previous_event.title}' and "
+                f"'{first_check.next_event.title}', which takes about "
+                f"{first_check.estimated_minutes} minute(s).",
+            )
     return redirect(detail_url)
 
 

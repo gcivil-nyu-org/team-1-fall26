@@ -137,18 +137,23 @@ class InviteSendCapTests(TestCase):
 
 
 class GhostFamilyTests(TestCase):
-    def test_user_with_a_family_cannot_create_another(self):
-        admin, _ = make_family()
+    def test_primary_admin_can_create_additional_workspace(self):
+        admin, first = make_family()
         self.client.force_login(admin)
         response = self.client.post(
             reverse("accounts:create_workspace"), {"name": "Second"}
         )
+        second = Workspace.objects.get(name="Second")
         self.assertRedirects(
-            response, reverse("accounts:dashboard"), fetch_redirect_response=False
+            response,
+            reverse("accounts:workspace_detail", args=[second.pk]),
+            fetch_redirect_response=False,
         )
-        self.assertEqual(Workspace.objects.count(), 1)
+        self.assertEqual(Workspace.objects.filter(primary_admin=admin).count(), 2)
+        self.assertEqual(first.primary_admin_id, admin.pk)
+        self.assertEqual(second.primary_admin_id, admin.pk)
 
-    def test_member_cannot_create_a_family(self):
+    def test_kid_cannot_create_a_family(self):
         admin, workspace = make_family()
         membership = invite_member(
             workspace=workspace,
@@ -156,9 +161,45 @@ class GhostFamilyTests(TestCase):
             email="",
             role=Membership.Role.KID,
         )
+        membership.user.is_active = True
+        membership.user.save(update_fields=["is_active"])
+        membership.accepted_at = timezone.now()
+        membership.save(update_fields=["accepted_at"])
         self.client.force_login(membership.user)
-        self.client.post(reverse("accounts:create_workspace"), {"name": "Mine"})
+        response = self.client.post(
+            reverse("accounts:create_workspace"), {"name": "Mine"}
+        )
+        self.assertEqual(response.status_code, 403)
         self.assertEqual(Workspace.objects.count(), 1)
+
+    def test_secondary_admin_can_create_new_workspace_and_keep_existing_role(self):
+        admin, first = make_family()
+        membership = invite_member(
+            workspace=first,
+            invited_by=admin,
+            email="parent2@example.com",
+            role=Membership.Role.PARENT,
+        )
+        membership.user.is_active = True
+        membership.user.set_password(PASSWORD)
+        membership.user.save()
+        membership.accepted_at = timezone.now()
+        membership.save()
+
+        self.client.force_login(membership.user)
+        response = self.client.post(
+            reverse("accounts:create_workspace"), {"name": "Own Family"}
+        )
+        second = Workspace.objects.get(name="Own Family")
+        self.assertRedirects(
+            response,
+            reverse("accounts:workspace_detail", args=[second.pk]),
+            fetch_redirect_response=False,
+        )
+        self.assertEqual(second.primary_admin_id, membership.user.pk)
+        membership.refresh_from_db()
+        self.assertEqual(membership.workspace_id, first.pk)
+        self.assertEqual(membership.role, Membership.Role.PARENT)
 
     def test_double_submit_creates_one_family(self):
         user = User.objects.create_user(username="solo", password=PASSWORD)

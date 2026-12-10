@@ -14,7 +14,7 @@
 
     <div class="layout-form">
     <div class="event-create-column" data-event-mode-shell>
-        {% if can_save and not is_edit and ocr_scan_url %}
+        {% if can_save and not is_edit %}
             <div class="event-mode-tabs" data-event-mode-tabs role="tablist" aria-label="Choose how to enter event details">
                 <button
                     type="button"
@@ -43,7 +43,7 @@
         <div
             class="event-mode-panel"
             id="panel-manual-entry"
-            {% if can_save and not is_edit and ocr_scan_url %}role="tabpanel" aria-labelledby="tab-manual-entry" data-event-tabpanel="manual"{% endif %}>
+            {% if can_save and not is_edit %}role="tabpanel" aria-labelledby="tab-manual-entry" data-event-tabpanel="manual"{% endif %}>
             <form class="panel event-form" data-event-form id="event-form" method="post" action="{{ form_url }}"{% if is_edit and event %} data-event-resource="{{ event.pk }}" data-event-schedule-url="{{ event_schedule_url }}"{% endif %}>
                 {% csrf_token %}
                 {% for field in form.hidden_fields %}{{ field }}{% endfor %}
@@ -217,10 +217,11 @@
             </div>
         </form>
 
-        {% if can_save and not is_edit and ai_enabled %}
+        {% if can_save and not is_edit %}
         <section class="panel ai-suggestion-panel">
             <h2>Create an event with AI</h2>
 
+            {% if ai_enabled %}
             <p class="span">
                 Describe your family event in your own words.
                 Syncmily will suggest the details for you to review.
@@ -275,11 +276,19 @@
                     <p>Please complete these fields before saving.</p>
                 </div>
             {% endif %}
+            {% else %}
+                <p class="notice" role="status">
+                    <strong>AI suggestions are unavailable right now.</strong>
+                    The AI suggestion service is not configured on this server.
+                    You can still enter event details manually above or use Scan Event.
+                </p>
+            {% endif %}
         </section>
         {% endif %}
         </div>
 
-        {% if can_save and not is_edit and ocr_scan_url %}
+        {% if can_save and not is_edit %}
+        {% if ocr_scan_url %}
         <section
             class="panel event-mode-panel ocr-scan-panel"
             id="panel-scan-event"
@@ -388,6 +397,26 @@
                 </div>
             </div>
         </section>
+        {% else %}
+        <section
+            class="panel event-mode-panel ocr-scan-panel"
+            id="panel-scan-event"
+            role="tabpanel"
+            aria-labelledby="tab-scan-event"
+            data-event-tabpanel="scan"
+            hidden>
+            <div class="ocr-header">
+                <h2>Scan a notice, invite, or flyer</h2>
+                <p class="notice" role="status">
+                    <strong>Document scanning is currently unavailable on this server.</strong>
+                    You can still enter your event details manually.
+                </p>
+            </div>
+            <div class="actions start">
+                <button type="button" class="btn btn-quiet" data-ocr-switch-manual>Switch to Manual Entry</button>
+            </div>
+        </section>
+        {% endif %}
         {% endif %}
     </div>
     </div>

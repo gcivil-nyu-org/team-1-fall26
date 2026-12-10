@@ -170,6 +170,10 @@ def google_callback(request):
         # it here.)
         google.revoke(_stored_token(previous))
         previous.events.all().delete()
+    elif previous and previous.workspace_id and previous.workspace_id != workspace.pk:
+        # Moving an existing Google Calendar connection to another workspace must not
+        # carry or mutate events from the previous workspace.
+        previous.events.all().delete()
 
     connection, _ = CalendarConnection.objects.update_or_create(
         user=request.user,

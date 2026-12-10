@@ -317,15 +317,17 @@ class UnboundedCreationTests(TestCase):
             f"member number {total + 1} was invited (status {response.status_code})",
         )
 
-    def test_control_LOGIC_one_family_per_account(self):
-        # Measured: a signed-in user cannot create a second workspace (and a kid
-        # cannot create one at all).
+    def test_control_LOGIC_kids_cannot_create_workspaces_while_adults_can(self):
+        # Adults can create additional workspaces; kids cannot create one at all.
         admin = self.f["admin"]
         client = client_for(admin)
         client.post(reverse("accounts:create_workspace"), {"name": "Second"})
-        self.assertEqual(Workspace.objects.filter(primary_admin=admin).count(), 1)
+        self.assertEqual(Workspace.objects.filter(primary_admin=admin).count(), 2)
         kid_client = client_for(self.f["kids"][0])
-        kid_client.post(reverse("accounts:create_workspace"), {"name": "Kid land"})
+        response = kid_client.post(
+            reverse("accounts:create_workspace"), {"name": "Kid land"}
+        )
+        self.assertEqual(response.status_code, 403)
         self.assertFalse(Workspace.objects.filter(name="Kid land").exists())
 
     def test_control_LOGIC_items_per_checklist_capped(self):

@@ -71,7 +71,7 @@ def family_events(user):
         memberships__user=user,
         memberships__role=Membership.Role.KID,
         memberships__accepted_at__isnull=False,
-    )
+    ).exclude(primary_admin=user)
     if not kid_workspaces.exists():
         return events
 
@@ -104,11 +104,12 @@ def event_drivers(workspace):
         .filter(
             Q(pk=workspace.primary_admin_id)
             | Q(
-                membership__workspace=workspace,
-                membership__role=Membership.Role.PARENT,
-                membership__accepted_at__isnull=False,
+                memberships__workspace=workspace,
+                memberships__role=Membership.Role.PARENT,
+                memberships__accepted_at__isnull=False,
             )
         )
+        .distinct()
         .order_by("username", "pk")
     )
 
@@ -122,7 +123,10 @@ def event_participants(workspace):
         .objects.filter(is_active=True)
         .filter(
             Q(pk=workspace.primary_admin_id)
-            | Q(membership__workspace=workspace, membership__accepted_at__isnull=False)
+            | Q(
+                memberships__workspace=workspace, memberships__accepted_at__isnull=False
+            )
         )
+        .distinct()
         .order_by("username", "pk")
     )
