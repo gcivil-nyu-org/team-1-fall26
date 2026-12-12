@@ -31,6 +31,7 @@ from events.services.event_ocr import (
     _normalize_canvas_and_size,
     _resolve_tessdata_dir,
     _score_ocr_text,
+    _tessdata_config_args,
     _tesseract_config,
     extract_text_from_image,
     normalize_ocr_text,
@@ -1662,3 +1663,36 @@ class OcrRuntimeFallbackAndFlyerTests(TestCase):
             self.assertEqual(primary.size, (1800, 2400))
         finally:
             primary.close()
+
+    def test_tessdata_env_prefix_resolution_and_large_jpeg_draft(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            nested = os.path.join(tmpdir, "tessdata")
+            os.makedirs(nested, exist_ok=True)
+            trained = os.path.join(nested, "eng.traineddata")
+            with open(trained, "wb") as handle:
+                handle.write(b"fake-traineddata")
+
+            with patch.dict(os.environ, {"TESSDATA_PREFIX": tmpdir}):
+                self.assertEqual(_resolve_tessdata_dir(), nested)
+                self.assertEqual(_tessdata_config_args(), "")
+
+            with patch.dict(os.environ, {"TESSDATA_PREFIX": ""}), patch(
+                "events.services.event_ocr._TESSDATA_CANDIDATES", ()
+            ):
+                self.assertEqual(_resolve_tessdata_dir(), "")
+                self.assertEqual(_tessdata_config_args(), "")
+
+        # High-side JPEG triggers JPEG draft downscaling inside validate_and_load_image.
+        large_img = Image.new("RGB", (2800, 1200), "white")
+        large_buf = io.BytesIO()
+        large_img.save(large_buf, format="JPEG", quality=85)
+        large_img.close()
+        drafted = validate_and_load_image(
+            SimpleUploadedFile(
+                "wide_cam.jpg", large_buf.getvalue(), content_type="image/jpeg"
+            )
+        )
+        try:
+            self.assertLessEqual(max(drafted.size), 2800)
+        finally:
+            drafted.close()
