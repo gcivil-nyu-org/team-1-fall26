@@ -1184,6 +1184,55 @@ class OcrDeploymentHookTests(SimpleTestCase):
             self.assertIn("already ready: tesseract 5.5.4", res.stdout)
             self.assertTrue(symlink_path.is_symlink())
 
+    def test_tesseract_hook_points_cmake_binary_at_tessdata(self):
+        # A CMake-built tesseract has no compiled-in data folder: it lists the
+        # languages only when TESSDATA_PREFIX names the folder they were put in.
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp) / "prefix"
+            bin_dir = prefix / "bin"
+            bin_dir.mkdir(parents=True)
+            tessdata = prefix / "share" / "tessdata"
+            fake_bin = bin_dir / "tesseract"
+            fake_bin.write_text(
+                "#!/bin/bash\n"
+                'if [ "${1:-}" = "--version" ]; then\n'
+                '  echo "tesseract 5.5.4"\n'
+                "  exit 0\n"
+                "fi\n"
+                'if [ "${1:-}" = "--list-langs" ]; then\n'
+                '  echo "List of available languages:"\n'
+                f'  if [ "${{TESSDATA_PREFIX:-}}" = "{tessdata}" ]; then\n'
+                '    echo "eng"\n'
+                '    echo "osd"\n'
+                "  fi\n"
+                "  exit 0\n"
+                "fi\n",
+                encoding="utf-8",
+            )
+            fake_bin.chmod(0o755)
+            env = {
+                **os.environ,
+                "TESSERACT_PREFIX": str(prefix),
+                "TESSERACT_BIN_SYMLINK": str(Path(tmp) / "usr-bin-tesseract"),
+                "SKIP_TESSERACT_INSTALL": "",
+            }
+            env.pop("TESSDATA_PREFIX", None)
+            env.pop("TESSDATA_DIR", None)
+            res = subprocess.run(
+                ["bash", str(self.hook_path)],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("already ready: tesseract 5.5.4", res.stdout)
+
+    def test_app_environment_names_the_tessdata_folder(self):
+        config = (
+            Path(settings.BASE_DIR) / ".ebextensions" / "01_django.config"
+        ).read_text(encoding="utf-8")
+        self.assertIn("TESSDATA_PREFIX: /usr/local/share/tessdata", config)
+
     def test_tesseract_hook_does_not_break_deploy_when_dnf_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             prefix = Path(tmp) / "prefix"
