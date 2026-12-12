@@ -5,7 +5,10 @@ from __future__ import annotations
 import contextlib
 import logging
 import math
+import os
+import shlex
 import shutil
+import subprocess
 import threading
 import time as time_module
 import re
@@ -35,9 +38,49 @@ from PIL import (
 logger = logging.getLogger(__name__)
 
 
+_TESSDATA_CANDIDATES = (
+    "/usr/local/share/tessdata",
+    "/usr/share/tessdata",
+    "/usr/share/tesseract-ocr/5/tessdata",
+    "/opt/homebrew/share/tessdata",
+)
+
+
+def _resolve_tessdata_dir():
+    """Return a readable tessdata directory holding eng.traineddata, or ''."""
+    candidates = []
+    env_prefix = (os.environ.get("TESSDATA_PREFIX") or "").strip()
+    if env_prefix:
+        candidates.append(env_prefix)
+        candidates.append(os.path.join(env_prefix, "tessdata"))
+    candidates.extend(_TESSDATA_CANDIDATES)
+    for directory in candidates:
+        if directory and os.path.isfile(os.path.join(directory, "eng.traineddata")):
+            return directory
+    return ""
+
+
+def _tessdata_config_args():
+    """Build --tessdata-dir option when TESSDATA_PREFIX is unset in the process env."""
+    if (os.environ.get("TESSDATA_PREFIX") or "").strip():
+        return ""
+    tessdata_dir = _resolve_tessdata_dir()
+    if not tessdata_dir:
+        return ""
+    return f"--tessdata-dir {shlex.quote(tessdata_dir)}"
+
+
+def _tesseract_config(base_config=""):
+    """Prepend fallback --tessdata-dir when TESSDATA_PREFIX is absent."""
+    tess_args = _tessdata_config_args()
+    if tess_args and base_config:
+        return f"{tess_args} {base_config}"
+    return tess_args or base_config
+
+
 def ocr_available():
-    """True when the Tesseract binary is installed on this server."""
-    return shutil.which("tesseract") is not None
+    """True when the Tesseract binary and English language data are installed."""
+    return shutil.which("tesseract") is not None and bool(_resolve_tessdata_dir())
 
 
 def ocr_runtime_status(*, smoke_test=False):
@@ -52,9 +95,10 @@ def ocr_runtime_status(*, smoke_test=False):
             "missing_languages": ["eng", "osd"],
             "error": "tesseract binary not found on PATH",
         }
+    lang_config = _tessdata_config_args()
     try:
         version = str(pytesseract.get_tesseract_version())
-        languages = sorted(pytesseract.get_languages(config=""))
+        languages = sorted(pytesseract.get_languages(config=lang_config))
     except (pytesseract.TesseractError, RuntimeError, OSError, ValueError) as exc:
         return {
             "ready": False,
@@ -654,6 +698,7 @@ def _correct_osd_orientation(rgb_image, deadline=None):
     try:
         osd = pytesseract.image_to_osd(
             rgb_image,
+            config=_tessdata_config_args(),
             output_type=pytesseract.Output.DICT,
             timeout=allowed,
         )
@@ -808,8 +853,46 @@ def extract_text_from_image(image, consume=None):
         return pytesseract.image_to_string(
             target_image,
             lang="eng",
-            config=config,
+            config=_tesseract_config(config),
             timeout=allowed,
+        )
+
+    def _classify_ocr_runtime_error(error):
+        detail = str(error or "").lower()
+        if isinstance(error, subprocess.TimeoutExpired) or "timeout" in detail:
+            return EventOCRError(
+                "ocr_timeout",
+                (
+                    "Scanning took too long for this image. "
+                    "Try cropping closer to the event details or "
+                    "enter the event manually."
+                ),
+                504,
+            )
+        if any(
+            marker in detail
+            for marker in (
+                "error opening data file",
+                "failed loading language",
+                "tessdata",
+                "traineddata",
+            )
+        ):
+            return EventOCRError(
+                "ocr_unavailable",
+                (
+                    "Document scanning is unavailable right now on this server. "
+                    "Please enter the event manually."
+                ),
+                503,
+            )
+        return EventOCRError(
+            "ocr_failed",
+            (
+                "We couldn't process this image right now. "
+                "Try again or enter the event manually."
+            ),
+            500,
         )
 
     try:
@@ -823,16 +906,14 @@ def extract_text_from_image(image, consume=None):
             ),
             503,
         ) from error
-    except (pytesseract.TesseractError, RuntimeError, OSError) as error:
+    except (
+        pytesseract.TesseractError,
+        subprocess.TimeoutExpired,
+        RuntimeError,
+        OSError,
+    ) as error:
         logger.warning("OCR extraction failed: %s", error)
-        raise EventOCRError(
-            "ocr_failed",
-            (
-                "We couldn't process this image right now. "
-                "Try again or enter the event manually."
-            ),
-            500,
-        ) from error
+        raise _classify_ocr_runtime_error(error) from error
 
     best_text = primary_text
     best_score = _score_ocr_text(primary_text)

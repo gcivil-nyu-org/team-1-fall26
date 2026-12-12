@@ -11,6 +11,8 @@ fi
 
 TESSERACT_PREFIX="${TESSERACT_PREFIX:-/usr/local}"
 TESSDATA_DIR="${TESSDATA_DIR:-$TESSERACT_PREFIX/share/tessdata}"
+# The CMake build compiles in no data folder, so tesseract looks in "./" unless told.
+export TESSDATA_PREFIX="${TESSDATA_PREFIX:-$TESSDATA_DIR}"
 TESSERACT_BIN_SYMLINK="${TESSERACT_BIN_SYMLINK:-/usr/bin/tesseract}"
 LD_CONF_FILE="${LD_CONF_FILE:-/etc/ld.so.conf.d/tesseract.conf}"
 REQUIRE_OCR_READY="${REQUIRE_OCR_READY:-$(/opt/elasticbeanstalk/bin/get-config environment -k REQUIRE_OCR_READY 2>/dev/null || true)}"
@@ -97,7 +99,7 @@ download_and_verify() {
     local url="$1"
     local dest="$2"
     local expected_sha="$3"
-    curl -fsSL --retry 3 --retry-delay 2 -o "$dest" "$url"
+    curl -fsSL --retry 5 --retry-delay 3 --max-time 60 -o "$dest" "$url"
     sha256_check "$dest" "$expected_sha"
 }
 
@@ -151,7 +153,11 @@ install_tesseract_binary() {
         gzip
 
     local jobs
-    WORK_DIR="$(mktemp -d)"
+    local build_root="/var/tmp"
+    if [ ! -d "$build_root" ] || [ ! -w "$build_root" ]; then
+        build_root="${TMPDIR:-/tmp}"
+    fi
+    WORK_DIR="$(mktemp -d "$build_root/syncmily-ocr.XXXXXX")"
     trap 'rm -rf "${WORK_DIR:-}"' EXIT
     jobs="$(safe_make_jobs)"
 
@@ -182,6 +188,7 @@ install_tesseract_binary() {
     tar -xzf "$WORK_DIR/tesseract.tar.gz" -C "$WORK_DIR"
     cmake -S "$WORK_DIR/tesseract-${TESSERACT_VERSION}" -B "$WORK_DIR/tesseract-build" \
         -DCMAKE_BUILD_TYPE=Release \
+        -DTESSDATA_PREFIX="$TESSERACT_PREFIX/share" \
         -DCMAKE_INSTALL_PREFIX="$TESSERACT_PREFIX" \
         -DCMAKE_INSTALL_LIBDIR=lib \
         -DCMAKE_PREFIX_PATH="$TESSERACT_PREFIX" \

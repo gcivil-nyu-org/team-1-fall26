@@ -17,7 +17,7 @@ from django.db import close_old_connections, connections
 from django.test import Client, SimpleTestCase, TestCase, TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
-from PIL import Image, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 from pytesseract import TesseractError, TesseractNotFoundError
 
 from accounts.models import Membership, Workspace
@@ -29,9 +29,13 @@ from events.services.event_ocr import (
     _correct_osd_orientation,
     _has_event_cue,
     _normalize_canvas_and_size,
+    _resolve_tessdata_dir,
     _score_ocr_text,
+    _tessdata_config_args,
+    _tesseract_config,
     extract_text_from_image,
     normalize_ocr_text,
+    ocr_available,
     ocr_runtime_status,
     parse_event_text,
     preprocess_image_for_ocr,
@@ -1184,6 +1188,53 @@ class OcrDeploymentHookTests(SimpleTestCase):
             self.assertIn("already ready: tesseract 5.5.4", res.stdout)
             self.assertTrue(symlink_path.is_symlink())
 
+    def test_tesseract_hook_points_cmake_binary_at_tessdata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp) / "prefix"
+            bin_dir = prefix / "bin"
+            bin_dir.mkdir(parents=True)
+            tessdata = prefix / "share" / "tessdata"
+            fake_bin = bin_dir / "tesseract"
+            fake_bin.write_text(
+                "#!/bin/bash\n"
+                'if [ "${1:-}" = "--version" ]; then\n'
+                '  echo "tesseract 5.5.4"\n'
+                "  exit 0\n"
+                "fi\n"
+                'if [ "${1:-}" = "--list-langs" ]; then\n'
+                '  echo "List of available languages:"\n'
+                f'  if [ "${{TESSDATA_PREFIX:-}}" = "{tessdata}" ]; then\n'
+                '    echo "eng"\n'
+                '    echo "osd"\n'
+                "  fi\n"
+                "  exit 0\n"
+                "fi\n",
+                encoding="utf-8",
+            )
+            fake_bin.chmod(0o755)
+            env = {
+                **os.environ,
+                "TESSERACT_PREFIX": str(prefix),
+                "TESSERACT_BIN_SYMLINK": str(Path(tmp) / "usr-bin-tesseract"),
+                "SKIP_TESSERACT_INSTALL": "",
+            }
+            env.pop("TESSDATA_PREFIX", None)
+            env.pop("TESSDATA_DIR", None)
+            res = subprocess.run(
+                ["bash", str(self.hook_path)],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("already ready: tesseract 5.5.4", res.stdout)
+
+    def test_app_environment_names_the_tessdata_folder(self):
+        config = (
+            Path(settings.BASE_DIR) / ".ebextensions" / "01_django.config"
+        ).read_text(encoding="utf-8")
+        self.assertIn("TESSDATA_PREFIX: /usr/local/share/tessdata", config)
+
     def test_tesseract_hook_does_not_break_deploy_when_dnf_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             prefix = Path(tmp) / "prefix"
@@ -1404,3 +1455,244 @@ class ConcurrentOCRConnectionCleanupTests(TransactionTestCase):
 
         self.assertEqual(statuses, [200, 200])
         self.assertLessEqual(self._checked_out_connections(), before)
+
+
+class OcrRuntimeFallbackAndFlyerTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.admin = User.objects.create_user(
+            username="ocr_flyer_admin", password="Password123!"
+        )
+        self.outsider = User.objects.create_user(
+            username="ocr_flyer_outsider", password="Password123!"
+        )
+        self.workspace = Workspace.objects.create(
+            name="Flyer QA Family", primary_admin=self.admin
+        )
+        self.scan_url = reverse("events:scan_ocr", args=[self.workspace.pk])
+
+    def _make_science_fair_png(self, *, illustrated=False, min_bytes=180_000):
+        width, height = (1500, 1050) if illustrated else (1300, 900)
+        img = Image.new(
+            "RGB", (width, height), (245, 240, 226) if illustrated else "white"
+        )
+        draw = ImageDraw.Draw(img)
+        if illustrated:
+            draw.rectangle(
+                (60, 60, width - 60, height - 60),
+                fill="white",
+                outline=(30, 80, 170),
+                width=10,
+            )
+            draw.ellipse((width - 340, 110, width - 100, 350), fill=(255, 205, 70))
+            # Add bottom border noise outside the text box to reach realistic size.
+            noise_band = Image.effect_noise((width - 140, 260), 40).convert("RGB")
+            img.paste(noise_band, (70, height - 340))
+        font_lg = ImageFont.load_default(size=42)
+        font_md = ImageFont.load_default(size=30)
+        draw.text((120, 130), "Leo's Science Fair", fill="black", font=font_lg)
+        draw.text(
+            (120, 230), "Date: Friday, December 18, 2026", fill="black", font=font_md
+        )
+        draw.text((120, 310), "Time: 3:30 PM - 5:00 PM", fill="black", font=font_md)
+        draw.text(
+            (120, 390), "Location: PS 41 Gym, 116 W 11th St", fill="black", font=font_md
+        )
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        img.close()
+        raw = buf.getvalue()
+        if len(raw) < min_bytes:
+            raw += b"\x00" * (min_bytes - len(raw))
+        return raw
+
+    def test_resolve_tessdata_dir_and_config_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tessdata = Path(tmp) / "tessdata"
+            tessdata.mkdir()
+            (tessdata / "eng.traineddata").write_bytes(b"fake")
+            with patch.dict("os.environ", {"TESSDATA_PREFIX": ""}, clear=False), patch(
+                "events.services.event_ocr._TESSDATA_CANDIDATES", (str(tessdata),)
+            ):
+                self.assertEqual(_resolve_tessdata_dir(), str(tessdata))
+                self.assertIn("--tessdata-dir", _tesseract_config("--oem 3 --psm 3"))
+                with patch(
+                    "events.services.event_ocr.shutil.which",
+                    return_value="/usr/bin/tesseract",
+                ):
+                    self.assertTrue(ocr_available())
+
+            with patch.dict("os.environ", {"TESSDATA_PREFIX": ""}, clear=False), patch(
+                "events.services.event_ocr._TESSDATA_CANDIDATES", ()
+            ):
+                self.assertEqual(_resolve_tessdata_dir(), "")
+                self.assertEqual(
+                    _tesseract_config("--oem 3 --psm 3"), "--oem 3 --psm 3"
+                )
+                with patch(
+                    "events.services.event_ocr.shutil.which",
+                    return_value="/usr/bin/tesseract",
+                ):
+                    self.assertFalse(ocr_available())
+
+    def test_missing_tessdata_and_timeout_map_to_503_and_504(self):
+        img = Image.new("RGB", (240, 120), "white")
+        try:
+            with patch(
+                "events.services.event_ocr.pytesseract.image_to_osd",
+                return_value="Rotate: 0\nOrientation confidence: 0.0",
+            ), patch(
+                "events.services.event_ocr.pytesseract.image_to_string",
+                side_effect=TesseractError(
+                    1,
+                    "Error opening data file ./eng.traineddata "
+                    "Please set TESSDATA_PREFIX",
+                ),
+            ):
+                with self.assertRaises(EventOCRError) as ctx503:
+                    extract_text_from_image(img)
+                self.assertEqual(ctx503.exception.code, "ocr_unavailable")
+                self.assertEqual(ctx503.exception.http_status, 503)
+
+            with patch(
+                "events.services.event_ocr.pytesseract.image_to_osd",
+                return_value="Rotate: 0\nOrientation confidence: 0.0",
+            ), patch(
+                "events.services.event_ocr.pytesseract.image_to_string",
+                side_effect=RuntimeError("Tesseract process timeout"),
+            ):
+                with self.assertRaises(EventOCRError) as ctx504:
+                    extract_text_from_image(img)
+                self.assertEqual(ctx504.exception.code, "ocr_timeout")
+                self.assertEqual(ctx504.exception.http_status, 504)
+        finally:
+            img.close()
+
+    def test_scan_endpoint_processes_simple_191kb_and_illustrated_1_5mb_flyers(self):
+        simple_bytes = self._make_science_fair_png(illustrated=False, min_bytes=195_000)
+        illus_bytes = self._make_science_fair_png(illustrated=True, min_bytes=1_550_000)
+        self.assertGreaterEqual(len(simple_bytes), 191_000)
+        self.assertGreaterEqual(len(illus_bytes), 1_500_000)
+
+        self.client.force_login(self.admin)
+        extracted_sample = (
+            "Leo's Science Fair\n"
+            "Friday, December 18, 2026\n"
+            "3:30 PM - 5:00 PM\n"
+            "PS 41 Gym, 116 W 11th St\n"
+        )
+        with patch(
+            "events.services.event_ocr.pytesseract.image_to_osd",
+            side_effect=TesseractError(1, "no osd"),
+        ), patch(
+            "events.services.event_ocr.pytesseract.image_to_string",
+            return_value=extracted_sample,
+        ):
+            for fname, payload in (
+                ("leo_simple_191kb.png", simple_bytes),
+                ("leo_illustrated_1_5mb.png", illus_bytes),
+            ):
+                res = self.client.post(
+                    self.scan_url,
+                    {
+                        "document": SimpleUploadedFile(
+                            fname, payload, content_type="image/png"
+                        ),
+                        "timezone": "America/New_York",
+                    },
+                )
+                self.assertEqual(res.status_code, 200)
+                body = res.json()
+                self.assertEqual(body["status"], "success")
+                self.assertEqual(body["event"]["title"], "Leo's Science Fair")
+                self.assertEqual(body["event"]["date"], "2026-12-18")
+                self.assertEqual(body["event"]["start_time"], "15:30")
+                self.assertEqual(body["event"]["end_time"], "17:00")
+                self.assertEqual(body["event"]["location"], "PS 41 Gym, 116 W 11th St")
+
+    def test_scan_endpoint_enforces_workspace_permissions_and_upload_guards(self):
+        # Cross-workspace isolation: outsider gets 404 on workspace scan endpoint.
+        self.client.force_login(self.outsider)
+        res_outsider = self.client.post(
+            self.scan_url, {"document": _make_uploaded_image(), "timezone": "UTC"}
+        )
+        self.assertEqual(res_outsider.status_code, 404)
+
+        self.client.force_login(self.admin)
+        # HEIC/unsupported file reaching server directly returns structured 400.
+        res_heic = self.client.post(
+            self.scan_url,
+            {
+                "document": SimpleUploadedFile(
+                    "photo.heic", b"fake-heic", content_type="image/heic"
+                ),
+                "timezone": "UTC",
+            },
+        )
+        self.assertEqual(res_heic.status_code, 400)
+        self.assertEqual(res_heic.json()["error_code"], "unsupported_format")
+
+        # 10.5 MB upload triggers 413 file_too_large safely.
+        res_big = self.client.post(
+            self.scan_url,
+            {
+                "document": SimpleUploadedFile(
+                    "oversized.jpg",
+                    b"\xff\xd8\xff\xe0" + b"0" * (10 * 1024 * 1024 + 500_000),
+                    content_type="image/jpeg",
+                ),
+                "timezone": "UTC",
+            },
+        )
+        self.assertEqual(res_big.status_code, 413)
+        self.assertEqual(res_big.json()["error_code"], "file_too_large")
+
+        # EXIF-rotated camera JPEG (2400x1800 portrait orientation 6) preprocesses ok.
+        cam_img = Image.new("RGB", (2400, 1800), "white")
+        exif = Image.Exif()
+        exif[0x0112] = 6
+        cam_buf = io.BytesIO()
+        cam_img.save(cam_buf, format="JPEG", exif=exif, quality=85)
+        cam_img.close()
+        loaded = validate_and_load_image(
+            SimpleUploadedFile("cam.jpg", cam_buf.getvalue(), content_type="image/jpeg")
+        )
+        primary, _ = preprocess_image_for_ocr(loaded, consume=True)
+        try:
+            # Orientation 6 rotates 2400x1800 -> 1800x2400.
+            self.assertEqual(primary.size, (1800, 2400))
+        finally:
+            primary.close()
+
+    def test_tessdata_env_prefix_resolution_and_large_jpeg_draft(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            nested = os.path.join(tmpdir, "tessdata")
+            os.makedirs(nested, exist_ok=True)
+            trained = os.path.join(nested, "eng.traineddata")
+            with open(trained, "wb") as handle:
+                handle.write(b"fake-traineddata")
+
+            with patch.dict(os.environ, {"TESSDATA_PREFIX": tmpdir}):
+                self.assertEqual(_resolve_tessdata_dir(), nested)
+                self.assertEqual(_tessdata_config_args(), "")
+
+            with patch.dict(os.environ, {"TESSDATA_PREFIX": ""}), patch(
+                "events.services.event_ocr._TESSDATA_CANDIDATES", ()
+            ):
+                self.assertEqual(_resolve_tessdata_dir(), "")
+                self.assertEqual(_tessdata_config_args(), "")
+
+        # High-side JPEG triggers JPEG draft downscaling inside validate_and_load_image.
+        large_img = Image.new("RGB", (2800, 1200), "white")
+        large_buf = io.BytesIO()
+        large_img.save(large_buf, format="JPEG", quality=85)
+        large_img.close()
+        drafted = validate_and_load_image(
+            SimpleUploadedFile(
+                "wide_cam.jpg", large_buf.getvalue(), content_type="image/jpeg"
+            )
+        )
+        try:
+            self.assertLessEqual(max(drafted.size), 2800)
+        finally:
+            drafted.close()

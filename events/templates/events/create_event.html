@@ -303,7 +303,7 @@
                 <p class="span">Upload a photo or screenshot and Syncmily will extract the event details for you to review before adding.</p>
             </div>
 
-            <input type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" data-ocr-file-input hidden>
+            <input type="file" accept=".jpg,.jpeg,.png,.webp,.heic,.heif,image/jpeg,image/png,image/webp,image/heic,image/heif" data-ocr-file-input hidden>
             <input type="file" accept="image/*" capture="environment" data-ocr-camera-input hidden>
 
             <div class="ocr-dropzone" data-ocr-dropzone tabindex="0" role="group" aria-label="Upload event document image">
@@ -314,7 +314,7 @@
                     </svg>
                 </div>
                 <p class="ocr-dropzone-title">Drag and drop an image here</p>
-                <p class="ocr-dropzone-sub">Supports JPG, JPEG, PNG, and WebP images up to 10 MB.</p>
+                <p class="ocr-dropzone-sub">Supports JPG, JPEG, PNG, WebP, and camera photos (large photos are optimized automatically).</p>
                 <div class="ocr-dropzone-buttons">
                     <button type="button" class="btn btn-quiet" data-ocr-browse>Browse Files</button>
                     <button type="button" class="btn btn-quiet" data-ocr-camera>Take Photo</button>
@@ -340,8 +340,8 @@
             <div class="ocr-loading" data-ocr-loading role="status" aria-live="polite" hidden>
                 <span class="ocr-spinner" aria-hidden="true"></span>
                 <div class="ocr-loading-copy">
-                    <b>Reading your document and finding event details...</b>
-                    <small>Checking orientation and text clarity.</small>
+                    <b data-ocr-loading-title>Reading your document and finding event details...</b>
+                    <small data-ocr-loading-sub>Checking orientation and text clarity.</small>
                 </div>
             </div>
 
