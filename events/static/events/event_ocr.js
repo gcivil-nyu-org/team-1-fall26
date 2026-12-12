@@ -1,14 +1,30 @@
-(function () {
+(function (root) {
     "use strict";
 
-    const ALLOWED_MIME_TYPES = new Set([
+    const DIRECT_MIME_TYPES = new Set([
         "image/jpeg",
         "image/jpg",
+        "image/pjpeg",
         "image/png",
         "image/webp",
     ]);
-    const ALLOWED_EXTENSIONS = /\.(jpe?g|png|webp)$/i;
-    const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+    const HEIC_MIME_TYPES = new Set([
+        "image/heic",
+        "image/heif",
+        "image/heic-sequence",
+        "image/heif-sequence",
+    ]);
+    const ALLOWED_DIRECT_EXTENSIONS = /\.(jpe?g|png|webp)$/i;
+    const HEIC_EXTENSIONS = /\.(heic|heif)$/i;
+    const ALLOWED_RAW_EXTENSIONS = /\.(jpe?g|png|webp|heic|heif)$/i;
+
+    const MAX_RAW_INPUT_BYTES = 50 * 1024 * 1024;
+    const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+    const SKIP_COMPRESS_BYTES = Math.floor(3.5 * 1024 * 1024);
+    const OCR_TARGET_MAX_SIDE = 2400;
+    const MAX_UPLOAD_PIXELS = 10_000_000;
+    const SIDE_LADDER = [2400, 2000, 1600, 1280, 1024];
+    const QUALITY_LADDER = [0.9, 0.82, 0.72, 0.62];
 
     const FIELD_SELECTORS = {
         title: { wrap: ".field-title", input: '[name="title"]', label: "event title" },
@@ -53,7 +69,14 @@
         return "";
     }
 
-    function validateClientFile(file) {
+    function isHeicFile(file) {
+        if (!file) return false;
+        const mime = (file.type || "").split(";")[0].trim().toLowerCase();
+        if (HEIC_MIME_TYPES.has(mime)) return true;
+        return Boolean(file.name && HEIC_EXTENSIONS.test(file.name));
+    }
+
+    function validateRawFile(file) {
         if (!file) return "Choose an image file to scan.";
         if (file.size === 0) {
             return (
@@ -61,24 +84,401 @@
                 "Choose a different photo or enter the event manually."
             );
         }
-        if (file.size > MAX_FILE_SIZE_BYTES) {
+        if (file.size > MAX_RAW_INPUT_BYTES) {
             return (
-                "This image is too large to scan (max 10 MB). " +
-                "Choose a smaller photo or enter the event manually."
+                "This photo is too large to process in your browser (max 50 MB). " +
+                "Try cropping closer to the event details or choosing a smaller photo."
             );
         }
 
-        const mime = (file.type || "").toLowerCase();
-        const extOk = file.name ? ALLOWED_EXTENSIONS.test(file.name) : false;
-        const mimeOk = mime ? ALLOWED_MIME_TYPES.has(mime) : false;
+        const mime = (file.type || "").split(";")[0].trim().toLowerCase();
+        const extOk = file.name ? ALLOWED_RAW_EXTENSIONS.test(file.name) : false;
+        const mimeOk = mime
+            ? DIRECT_MIME_TYPES.has(mime) || HEIC_MIME_TYPES.has(mime)
+            : false;
 
         if ((mime && !mimeOk) || (!mime && !extOk)) {
             return (
-                "Unsupported file type. Please choose a JPG, JPEG, PNG, or WebP " +
-                "image (max 10 MB)."
+                "Unsupported file type. Please choose a JPG, JPEG, PNG, WebP, or " +
+                "compatible phone camera photo."
             );
         }
         return null;
+    }
+
+    function computeTargetDimensions(width, height, maxSide, maxPixels) {
+        const w = Math.max(1, Math.round(width || 1));
+        const h = Math.max(1, Math.round(height || 1));
+        const sideCap = maxSide || OCR_TARGET_MAX_SIDE;
+        const pixelCap = maxPixels || MAX_UPLOAD_PIXELS;
+
+        let scale = 1;
+        const longest = Math.max(w, h);
+        if (longest > sideCap) {
+            scale = Math.min(scale, sideCap / longest);
+        }
+        const scaledPixels = Math.round(w * scale) * Math.round(h * scale);
+        if (scaledPixels > pixelCap) {
+            scale = Math.min(scale, Math.sqrt(pixelCap / (w * h)));
+        }
+
+        const targetWidth = Math.max(1, Math.round(w * scale));
+        const targetHeight = Math.max(1, Math.round(h * scale));
+        return {
+            width: targetWidth,
+            height: targetHeight,
+            resized: targetWidth !== w || targetHeight !== h,
+        };
+    }
+
+    function shouldKeepOriginal(file, width, height) {
+        if (!file || isHeicFile(file)) return false;
+        const mime = (file.type || "").split(";")[0].trim().toLowerCase();
+        const directFormat = mime
+            ? DIRECT_MIME_TYPES.has(mime)
+            : Boolean(file.name && ALLOWED_DIRECT_EXTENSIONS.test(file.name));
+        if (!directFormat) return false;
+        if (file.size > SKIP_COMPRESS_BYTES) return false;
+        if (!width || !height) return false;
+        return (
+            Math.max(width, height) <= OCR_TARGET_MAX_SIDE &&
+            width * height <= MAX_UPLOAD_PIXELS
+        );
+    }
+
+    function buildOutputFileName(originalName, outputMime) {
+        const base = (originalName || "camera-photo")
+            .replace(/\.[^.]+$/, "")
+            .trim();
+        const safeBase = base || "camera-photo";
+        const ext = outputMime === "image/webp" ? ".webp" : ".jpg";
+        return safeBase + ext;
+    }
+
+    function wrapCompressedBlob(blob, originalName) {
+        const outName = buildOutputFileName(originalName, blob.type || "image/jpeg");
+        if (typeof File === "function") {
+            try {
+                return new File([blob], outName, {
+                    type: blob.type || "image/jpeg",
+                    lastModified: Date.now(),
+                });
+            } catch (e) {
+                // Fall back to Blob if File constructor fails on older WebViews.
+            }
+        }
+        try {
+            blob.name = outName;
+        } catch (e) {
+            // Ignore readonly name property.
+        }
+        return blob;
+    }
+
+    function canvasToBlobWithFallback(canvas, mime, quality) {
+        function offscreenFallback() {
+            if (typeof OffscreenCanvas !== "function") {
+                return Promise.reject(new Error("encode_failed"));
+            }
+            try {
+                const offscreen = new OffscreenCanvas(canvas.width, canvas.height);
+                const offCtx = offscreen.getContext("2d");
+                if (!offCtx || typeof offscreen.convertToBlob !== "function") {
+                    return Promise.reject(new Error("encode_failed"));
+                }
+                offCtx.drawImage(canvas, 0, 0);
+                return offscreen.convertToBlob({ type: mime, quality }).then((blob) => {
+                    if (!blob) throw new Error("encode_failed");
+                    return blob;
+                });
+            } catch (err) {
+                return Promise.reject(err);
+            }
+        }
+
+        if (typeof canvas.toBlob === "function") {
+            return new Promise((resolve, reject) => {
+                try {
+                    canvas.toBlob(
+                        (blob) => {
+                            if (blob) {
+                                resolve(blob);
+                                return;
+                            }
+                            offscreenFallback().then(resolve, reject);
+                        },
+                        mime,
+                        quality
+                    );
+                } catch (err) {
+                    offscreenFallback().then(resolve, reject);
+                }
+            });
+        }
+        return offscreenFallback();
+    }
+
+    function decodeViaImageElement(file) {
+        return new Promise((resolve, reject) => {
+            const url = URL.createObjectURL(file);
+            const img = new Image();
+            img.onload = () => {
+                const width = img.naturalWidth || img.width || 0;
+                const height = img.naturalHeight || img.height || 0;
+                if (!width || !height) {
+                    URL.revokeObjectURL(url);
+                    reject(new Error("decode_empty"));
+                    return;
+                }
+                resolve({
+                    source: img,
+                    width,
+                    height,
+                    cleanup() {
+                        img.src = "";
+                        URL.revokeObjectURL(url);
+                    },
+                });
+            };
+            img.onerror = () => {
+                URL.revokeObjectURL(url);
+                reject(new Error("decode_failed"));
+            };
+            img.src = url;
+        });
+    }
+
+    async function decodeImageSafely(file) {
+        if (typeof createImageBitmap === "function") {
+            try {
+                const bitmap = await createImageBitmap(file, {
+                    imageOrientation: "from-image",
+                });
+                if (bitmap && bitmap.width > 0 && bitmap.height > 0) {
+                    return {
+                        source: bitmap,
+                        width: bitmap.width,
+                        height: bitmap.height,
+                        cleanup() {
+                            if (typeof bitmap.close === "function") bitmap.close();
+                        },
+                    };
+                }
+                if (bitmap && typeof bitmap.close === "function") bitmap.close();
+            } catch (err) {
+                try {
+                    const plainBitmap = await createImageBitmap(file);
+                    if (plainBitmap && plainBitmap.width > 0 && plainBitmap.height > 0) {
+                        return {
+                            source: plainBitmap,
+                            width: plainBitmap.width,
+                            height: plainBitmap.height,
+                            cleanup() {
+                                if (typeof plainBitmap.close === "function") {
+                                    plainBitmap.close();
+                                }
+                            },
+                        };
+                    }
+                    if (plainBitmap && typeof plainBitmap.close === "function") {
+                        plainBitmap.close();
+                    }
+                } catch (err2) {
+                    // Fall back to Image element decoder.
+                }
+            }
+        }
+        return decodeViaImageElement(file);
+    }
+
+    async function prepareImageForOcr(file) {
+        const rawErr = validateRawFile(file);
+        if (rawErr) {
+            const error = new Error(rawErr);
+            error.ocrClientCode = "invalid_raw_file";
+            throw error;
+        }
+
+        let decoded;
+        try {
+            decoded = await decodeImageSafely(file);
+        } catch (err) {
+            if (isHeicFile(file)) {
+                const heicErr = new Error(
+                    "This browser cannot convert HEIC/HEIF photos automatically. " +
+                        "Switch your phone camera to Most Compatible (JPEG), take a screenshot, " +
+                        "or upload a JPG, PNG, or WebP image."
+                );
+                heicErr.ocrClientCode = "heic_unsupported";
+                throw heicErr;
+            }
+            if (file.size <= MAX_UPLOAD_BYTES && !isHeicFile(file)) {
+                return {
+                    uploadFile: file,
+                    compressed: false,
+                    originalSize: file.size,
+                    finalSize: file.size,
+                    width: null,
+                    height: null,
+                };
+            }
+            const decodeErr = new Error(
+                "We couldn't decode that photo in your browser. " +
+                    "Try choosing a standard JPG or PNG image, or enter the event manually."
+            );
+            decodeErr.ocrClientCode = "decode_failed";
+            throw decodeErr;
+        }
+
+        const canvas = document.createElement("canvas");
+        try {
+            if (shouldKeepOriginal(file, decoded.width, decoded.height)) {
+                return {
+                    uploadFile: file,
+                    compressed: false,
+                    originalSize: file.size,
+                    finalSize: file.size,
+                    width: decoded.width,
+                    height: decoded.height,
+                };
+            }
+
+            const ctx = canvas.getContext("2d", { alpha: false });
+            if (!ctx) {
+                if (file.size <= MAX_UPLOAD_BYTES && !isHeicFile(file)) {
+                    return {
+                        uploadFile: file,
+                        compressed: false,
+                        originalSize: file.size,
+                        finalSize: file.size,
+                        width: decoded.width,
+                        height: decoded.height,
+                    };
+                }
+                const ctxErr = new Error(
+                    "Your browser couldn't prepare this photo for scanning. " +
+                        "Try choosing a smaller JPG or PNG image."
+                );
+                ctxErr.ocrClientCode = "canvas_unavailable";
+                throw ctxErr;
+            }
+
+            let bestBlob = null;
+            let bestDims = null;
+            const mimeCandidates = ["image/jpeg", "image/webp"];
+
+            for (let s = 0; s < SIDE_LADDER.length; s += 1) {
+                const dims = computeTargetDimensions(
+                    decoded.width,
+                    decoded.height,
+                    SIDE_LADDER[s],
+                    MAX_UPLOAD_PIXELS
+                );
+                canvas.width = dims.width;
+                canvas.height = dims.height;
+                ctx.fillStyle = "#ffffff";
+                ctx.fillRect(0, 0, dims.width, dims.height);
+                ctx.drawImage(decoded.source, 0, 0, dims.width, dims.height);
+
+                for (let q = 0; q < QUALITY_LADDER.length; q += 1) {
+                    const quality = QUALITY_LADDER[q];
+                    for (let m = 0; m < mimeCandidates.length; m += 1) {
+                        const targetMime = mimeCandidates[m];
+                        let blob = null;
+                        try {
+                            blob = await canvasToBlobWithFallback(
+                                canvas,
+                                targetMime,
+                                quality
+                            );
+                        } catch (encErr) {
+                            continue;
+                        }
+                        if (blob && (!bestBlob || blob.size < bestBlob.size)) {
+                            bestBlob = blob;
+                            bestDims = dims;
+                        }
+                        if (blob && blob.size <= MAX_UPLOAD_BYTES) {
+                            const wrapped = wrapCompressedBlob(blob, file.name);
+                            return {
+                                uploadFile: wrapped,
+                                compressed: true,
+                                originalSize: file.size,
+                                finalSize: wrapped.size,
+                                width: dims.width,
+                                height: dims.height,
+                            };
+                        }
+                        // Only try WebP if JPEG encode failed or exceeded upload limit on lowest quality.
+                        if (targetMime === "image/jpeg" && q < QUALITY_LADDER.length - 1) {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (bestBlob && bestBlob.size <= MAX_UPLOAD_BYTES) {
+                const wrapped = wrapCompressedBlob(bestBlob, file.name);
+                return {
+                    uploadFile: wrapped,
+                    compressed: true,
+                    originalSize: file.size,
+                    finalSize: wrapped.size,
+                    width: bestDims ? bestDims.width : decoded.width,
+                    height: bestDims ? bestDims.height : decoded.height,
+                };
+            }
+
+            const compErr = new Error(
+                "This photo is still too large after automatic optimization (max 8 MB). " +
+                    "Try cropping closer to the event details or taking a standard photo."
+            );
+            compErr.ocrClientCode = "compression_too_large";
+            throw compErr;
+        } finally {
+            if (decoded && typeof decoded.cleanup === "function") {
+                decoded.cleanup();
+            }
+            canvas.width = 0;
+            canvas.height = 0;
+        }
+    }
+
+    function classifyHttpFailure(status, data) {
+        if (data && (data.message || data.error)) {
+            return data.message || data.error;
+        }
+        if (status === 413) {
+            return (
+                "This image is too large to upload (max 10 MB). " +
+                "Try taking a closer photo or enter the event manually."
+            );
+        }
+        if (status === 403) {
+            return "You don't have permission to scan documents in this workspace.";
+        }
+        if (status === 429) {
+            return (
+                "Scanning is busy or reached the rate limit. " +
+                "Wait a moment and try again, or enter the event manually."
+            );
+        }
+        if (status === 503) {
+            return (
+                "Document scanning is currently unavailable on this server. " +
+                "Please enter the event manually."
+            );
+        }
+        if (status === 502 || status === 504) {
+            return (
+                "Scanning timed out before finishing. " +
+                "Try cropping closer to the text or enter the event manually."
+            );
+        }
+        return (
+            "We couldn't process this image right now. " +
+            "Try again or enter the event manually."
+        );
     }
 
     function clearFormOcrHints(form) {
@@ -225,6 +625,8 @@
         const removeBtn = ocrPanel.querySelector("[data-ocr-remove]");
         const extractBtn = ocrPanel.querySelector("[data-ocr-extract]");
         const loadingEl = ocrPanel.querySelector("[data-ocr-loading]");
+        const loadingTitleEl = ocrPanel.querySelector("[data-ocr-loading-title]");
+        const loadingSubEl = ocrPanel.querySelector("[data-ocr-loading-sub]");
         const errorEl = ocrPanel.querySelector("[data-ocr-error]");
         const errorMsgEl = ocrPanel.querySelector("[data-ocr-error-message]");
         const resultEl = ocrPanel.querySelector("[data-ocr-result]");
@@ -237,6 +639,8 @@
         let selectedFile = null;
         let activeObjectUrl = null;
         let activeController = null;
+        let activePreparation = null;
+        let selectionGeneration = 0;
         let lastScanResult = null;
         let selectedCandidateIndex = 0;
 
@@ -257,7 +661,16 @@
             if (errorMsgEl) errorMsgEl.textContent = "";
         }
 
-        function setBusy(isBusy) {
+        function setBusy(isBusy, copy) {
+            if (loadingTitleEl) {
+                loadingTitleEl.textContent =
+                    (copy && copy.title) ||
+                    "Reading your document and finding event details...";
+            }
+            if (loadingSubEl) {
+                loadingSubEl.textContent =
+                    (copy && copy.sub) || "Checking orientation and text clarity.";
+            }
             if (loadingEl) loadingEl.hidden = !isBusy;
             if (extractBtn) extractBtn.disabled = isBusy;
             if (replaceBtn) replaceBtn.disabled = isBusy;
@@ -267,6 +680,8 @@
         }
 
         function clearSelectedFile(keepError) {
+            selectionGeneration += 1;
+            activePreparation = null;
             if (activeController) {
                 activeController.abort();
                 activeController = null;
@@ -292,7 +707,7 @@
             lastScanResult = null;
             selectedCandidateIndex = 0;
 
-            const clientError = validateClientFile(file);
+            const clientError = validateRawFile(file);
             if (clientError) {
                 clearSelectedFile(true);
                 showError(clientError);
@@ -304,23 +719,61 @@
                 activeController = null;
             }
 
-            selectedFile = file;
-            revokePreviewUrl();
-            activeObjectUrl = URL.createObjectURL(file);
+            selectionGeneration += 1;
+            const myGen = selectionGeneration;
+            selectedFile = null;
+            setBusy(true, {
+                title: "Preparing image for scanning...",
+                sub: "Checking orientation and optimizing size for OCR.",
+            });
 
-            if (previewImg) {
-                previewImg.src = activeObjectUrl;
-            }
-            if (fileMeta) {
-                fileMeta.textContent =
-                    (file.name || "Selected image") +
-                    " (" +
-                    formatFileSize(file.size) +
-                    ")";
-            }
-            if (dropzone) dropzone.hidden = true;
-            if (previewCard) previewCard.hidden = false;
-            setBusy(false);
+            activePreparation = prepareImageForOcr(file)
+                .then((prepared) => {
+                    if (myGen !== selectionGeneration) return null;
+                    selectedFile = prepared.uploadFile;
+                    revokePreviewUrl();
+                    activeObjectUrl = URL.createObjectURL(selectedFile);
+                    if (previewImg) {
+                        previewImg.src = activeObjectUrl;
+                    }
+                    if (fileMeta) {
+                        const baseName = file.name || selectedFile.name || "Selected image";
+                        if (
+                            prepared.compressed &&
+                            prepared.originalSize &&
+                            prepared.finalSize !== prepared.originalSize
+                        ) {
+                            fileMeta.textContent =
+                                baseName +
+                                " (" +
+                                formatFileSize(prepared.originalSize) +
+                                " -> " +
+                                formatFileSize(prepared.finalSize) +
+                                ")";
+                        } else {
+                            fileMeta.textContent =
+                                baseName + " (" + formatFileSize(selectedFile.size) + ")";
+                        }
+                    }
+                    if (dropzone) dropzone.hidden = true;
+                    if (previewCard) previewCard.hidden = false;
+                    return selectedFile;
+                })
+                .catch((error) => {
+                    if (myGen !== selectionGeneration) return null;
+                    clearSelectedFile(true);
+                    showError(
+                        (error && error.message) ||
+                            "We couldn't prepare this photo. Choose a different image or enter the event manually."
+                    );
+                    return null;
+                })
+                .finally(() => {
+                    if (myGen === selectionGeneration) {
+                        activePreparation = null;
+                        if (!activeController) setBusy(false);
+                    }
+                });
         }
 
         if (previewImg) {
@@ -542,14 +995,19 @@
         }
 
         if (extractBtn) {
-            extractBtn.addEventListener("click", () => {
+            extractBtn.addEventListener("click", async () => {
+                if (activePreparation) {
+                    await activePreparation;
+                }
                 if (!selectedFile) {
                     showError("Choose an image to scan before extracting details.");
                     return;
                 }
-                const clientError = validateClientFile(selectedFile);
-                if (clientError) {
-                    showError(clientError);
+                if (selectedFile.size > MAX_UPLOAD_BYTES) {
+                    showError(
+                        "This image is still too large to upload (max 8 MB). " +
+                            "Try cropping closer or enter the event manually."
+                    );
                     return;
                 }
                 if (!ocrUrl) {
@@ -569,7 +1027,11 @@
                 setBusy(true);
 
                 const formData = new FormData();
-                formData.append("document", selectedFile);
+                formData.append(
+                    "document",
+                    selectedFile,
+                    selectedFile.name || "scan.jpg"
+                );
                 const tzInput = form ? form.querySelector('input[name="timezone"]') : null;
                 if (tzInput && tzInput.value) {
                     formData.append("timezone", tzInput.value);
@@ -610,19 +1072,11 @@
                             } catch (e) {
                                 data = null;
                             }
-                            if (!data) {
-                                throw new Error(
-                                    "We couldn't read this image right now. " +
-                                        "Try again or enter the event manually."
-                                );
+                            if (!response.ok || (data && data.status === "error")) {
+                                throw new Error(classifyHttpFailure(response.status, data));
                             }
-                            if (!response.ok || data.status === "error") {
-                                throw new Error(
-                                    data.message ||
-                                        data.error ||
-                                        "We couldn't read enough information from this image. " +
-                                            "Try taking a clearer photo or enter the event manually."
-                                );
+                            if (!data) {
+                                throw new Error(classifyHttpFailure(response.status, null));
                             }
                             return data;
                         });
@@ -797,23 +1251,49 @@
         }
     }
 
+    const exported = {
+        MAX_RAW_INPUT_BYTES,
+        MAX_UPLOAD_BYTES,
+        SKIP_COMPRESS_BYTES,
+        OCR_TARGET_MAX_SIDE,
+        MAX_UPLOAD_PIXELS,
+        isHeicFile,
+        validateRawFile,
+        computeTargetDimensions,
+        shouldKeepOriginal,
+        buildOutputFileName,
+        classifyHttpFailure,
+        prepareImageForOcr,
+    };
+    if (typeof module !== "undefined" && module.exports) {
+        module.exports = exported;
+    }
+    if (root) {
+        root.SyncmilyOcrHelpers = exported;
+    }
+
     function initializeAllModeShells() {
+        if (typeof document === "undefined") return;
         document.querySelectorAll("[data-event-mode-shell]").forEach((shell) => {
             initializeEventModeShell(shell);
         });
     }
 
-    if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", initializeAllModeShells);
-    } else {
-        initializeAllModeShells();
-    }
+    if (typeof document !== "undefined") {
+        if (document.readyState === "loading") {
+            document.addEventListener("DOMContentLoaded", initializeAllModeShells);
+        } else {
+            initializeAllModeShells();
+        }
 
-    const observer = new MutationObserver(() => {
-        initializeAllModeShells();
-    });
-    observer.observe(document.documentElement, {
-        childList: true,
-        subtree: true,
-    });
-})();
+        if (typeof MutationObserver === "function") {
+            const observer = new MutationObserver(() => {
+                initializeAllModeShells();
+            });
+            observer.observe(document.documentElement, {
+                childList: true,
+                subtree: true,
+            });
+        }
+    }
+})(typeof window !== "undefined" ? window : globalThis);

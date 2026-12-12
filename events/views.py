@@ -1,4 +1,5 @@
 import logging
+import time as time_module
 from datetime import time as dt_time, timedelta
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, available_timezones
@@ -1218,6 +1219,7 @@ def change_event_time(request, pk):
 @json_endpoint(["POST"])
 def scan_event_ocr(request, workspace_id):
     """Extract structured draft event details from an uploaded document image."""
+    started_at = time_module.monotonic()
     get_object_or_404(
         family_workspaces(request.user, caregivers_only=True), pk=workspace_id
     )
@@ -1244,11 +1246,29 @@ def scan_event_ocr(request, workspace_id):
         )
 
     uploaded_file = request.FILES.get("document") or request.FILES.get("image")
+    file_size = getattr(uploaded_file, "size", None)
+    file_type = (
+        (getattr(uploaded_file, "content_type", "") or "")
+        .split(";")[0]
+        .strip()
+        .lower()[:64]
+    )
     try:
         result = scan_event_image(
             uploaded_file, timezone_name=ocr_timezone, owner=request.user.pk
         )
     except EventOCRError as error:
+        elapsed_ms = int((time_module.monotonic() - started_at) * 1000)
+        logger.warning(
+            "OCR scan rejected workspace=%s code=%s status=%s "
+            "size=%s type=%s elapsed_ms=%s",
+            workspace_id,
+            error.code,
+            error.http_status,
+            file_size,
+            file_type or "unknown",
+            elapsed_ms,
+        )
         return JsonResponse(
             {
                 "status": "error",
@@ -1258,7 +1278,15 @@ def scan_event_ocr(request, workspace_id):
             status=error.http_status,
         )
     except Exception:
-        logger.exception("Unexpected error during OCR event scan.")
+        elapsed_ms = int((time_module.monotonic() - started_at) * 1000)
+        logger.exception(
+            "Unexpected error during OCR event scan workspace=%s "
+            "size=%s type=%s elapsed_ms=%s",
+            workspace_id,
+            file_size,
+            file_type or "unknown",
+            elapsed_ms,
+        )
         return JsonResponse(
             {
                 "status": "error",
@@ -1270,4 +1298,15 @@ def scan_event_ocr(request, workspace_id):
             },
             status=500,
         )
+    elapsed_ms = int((time_module.monotonic() - started_at) * 1000)
+    logger.info(
+        "OCR scan completed workspace=%s status=%s candidates=%s "
+        "size=%s type=%s elapsed_ms=%s",
+        workspace_id,
+        result.get("status"),
+        len(result.get("candidates") or ()),
+        file_size,
+        file_type or "unknown",
+        elapsed_ms,
+    )
     return JsonResponse(result)
