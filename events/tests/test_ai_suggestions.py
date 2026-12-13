@@ -121,6 +121,24 @@ class AIEventServiceTests(SimpleTestCase):
         self.assertEqual(result["missing_fields"], [])
         mock_post.assert_called_once()
 
+    @patch.dict("os.environ", {"GROQ_API_KEY": "test-key"})
+    @patch("events.ai_suggestions.requests.post")
+    def test_prompt_names_the_weekday_of_each_coming_date(self, mock_post):
+        # Live bug (Dec 12 2026, a Saturday): "next Tuesday" came back as Sat Dec 19.
+        mock_post.side_effect = requests.Timeout("stop after the request is built")
+        with self.assertRaises(EventSuggestionError):
+            generate_event_suggestion(
+                "Leo soccer practice next Tuesday at 4:30 PM.",
+                timezone_name="America/New_York",
+                reference_datetime=datetime(2026, 12, 12, 23, 0, tzinfo=timezone.utc),
+            )
+        prompt = mock_post.call_args.kwargs["json"]["input"]
+        self.assertIn("2026-12-12T18:00:00-05:00 (Saturday)", prompt)
+        self.assertIn(
+            "Next 14 days: Sun 2026-12-13, Mon 2026-12-14, Tue 2026-12-15", prompt
+        )
+        self.assertIn("Sat 2026-12-26\n", prompt)
+
     def test_missing_api_key(self):
         with patch.dict("os.environ", {"GROQ_API_KEY": ""}):
             with self.assertRaises(EventSuggestionError):

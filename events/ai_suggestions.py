@@ -2,7 +2,7 @@ import json
 import logging
 import os
 
-from datetime import date, time
+from datetime import date, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import requests
@@ -208,6 +208,14 @@ def _validate_suggestion(data):
     return result
 
 
+def _upcoming_days(today):
+    """'Sun 2026-12-13, Mon 2026-12-14, ...' for the 14 days after today."""
+    return ", ".join(
+        f"{day:%a %Y-%m-%d}"
+        for day in (today + timedelta(days=n) for n in range(1, 15))
+    )
+
+
 def generate_event_suggestion(
     description,
     *,
@@ -300,7 +308,9 @@ def generate_event_suggestion(
         # character in it can't start a header line of its own.
         "input": (
             f"Reference datetime: "
-            f"{current_time.isoformat()}\n"
+            f"{current_time.isoformat()} ({current_time:%A})\n"
+            # Models miscount weekdays; give them the next two weeks to look up.
+            f"Next 14 days: {_upcoming_days(current_time.date())}\n"
             f"Timezone: {timezone_name}\n"
             f"Event description (one JSON string):\n{json.dumps(description)}"
         ),
