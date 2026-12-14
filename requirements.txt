@@ -499,17 +499,17 @@ django-ipware==9.0.1 \
     # via
     #   -r requirements.in
     #   django-axes
-django-otp==1.7.5 \
-    --hash=sha256:475d4111e07d61616996f098d08d29884da6397273a11f53c1b8e8c75d27e1dc \
-    --hash=sha256:7f554d21dcd035550c3b8e3f154b1f422fee71fdc75c8a3bf96e42a2ea6dafcc
+django-otp==1.8.0 \
+    --hash=sha256:03ddda19c90f9e5d4abe11ae0bd58ef1671a05390d8607f92d0c1f3d45c6b723 \
+    --hash=sha256:2c607fc53b017a5879b2099dc5739f9d89cdd966c20ed474ffdaa82a409f3bba
     # via -r requirements.in
 google-api-core==2.43.0 \
     --hash=sha256:d67355a22d995a009b6c5ca98744ea35fbf4f9c2c006aa0588c0941d1ceb5216 \
     --hash=sha256:dd588ae9de5e372be89b87c68b1e1555fe89add1809d623182b773d14f96859a
     # via google-api-python-client
-google-api-python-client==2.202.0 \
-    --hash=sha256:aaa90064c9bb642ff1d065b22ca8958a2cb6e345909cefe70d0e5452fc50e08b \
-    --hash=sha256:ae126c8e91f43c331e23dbd83bc4a8075699dd48089cebc7295f6ab2f5850fc5
+google-api-python-client==2.203.0 \
+    --hash=sha256:1ab7d533e189950ba7d1650949cf024363c259ff471d48f4d6c9420140977092 \
+    --hash=sha256:4f47a0b88437200964d934c63d1018f60a0e2a9ee12e7fdf955928cb9597897d
     # via -r requirements.in
 google-auth==2.62.0 \
     --hash=sha256:0bef0ce54bdf9ce226c5d66e4264413bd918141c31bbe49fb52eac882f513d69 \
