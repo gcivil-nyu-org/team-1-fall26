@@ -59,15 +59,72 @@ class AIEventValidationTests(SimpleTestCase):
         result = _validate_suggestion(self.valid_data)
         self.assertIn("end_time", result["missing_fields"])
 
-    def test_invalid_date_is_rejected(self):
+    def test_invalid_date_is_dropped_and_the_rest_kept(self):
         self.valid_data["date"] = "2026-99-99"
-        with self.assertRaises(EventSuggestionError):
-            _validate_suggestion(self.valid_data)
+        result = _validate_suggestion(self.valid_data)
+        self.assertIsNone(result["date"])
+        self.assertEqual(result["missing_fields"], ["date"])
+        self.assertEqual(result["title"], "Family dinner")
+        self.assertEqual(result["location"], "Olive Garden")
 
-    def test_invalid_time_is_rejected(self):
-        self.valid_data["start_time"] = "29:99"
-        with self.assertRaises(EventSuggestionError):
-            _validate_suggestion(self.valid_data)
+    def test_invalid_time_is_dropped_and_the_rest_kept(self):
+        for bad in ("29:99", "3:00 PM", "tomorrow"):
+            with self.subTest(bad=bad):
+                result = _validate_suggestion({**self.valid_data, "start_time": bad})
+                self.assertIsNone(result["start_time"])
+                self.assertEqual(result["missing_fields"], ["start_time"])
+                self.assertEqual(result["date"], "2026-11-20")
+                self.assertEqual(result["end_time"], "20:00")
+
+    def test_invalid_end_date_is_dropped(self):
+        result = _validate_suggestion({**self.valid_data, "end_date": "soon"})
+        self.assertIsNone(result["end_date"])
+        self.assertEqual(result["missing_fields"], [])
+
+    def test_compact_iso_dates_are_written_as_yyyy_mm_dd(self):
+        # Python accepts these, but a date input would show them as empty.
+        for raw in ("20261120", "2026-W47-5"):
+            with self.subTest(raw=raw):
+                result = _validate_suggestion({**self.valid_data, "date": raw})
+                self.assertEqual(result["date"], "2026-11-20")
+
+    def test_end_time_before_start_time_ends_the_next_day(self):
+        result = _validate_suggestion(
+            {**self.valid_data, "start_time": "22:00", "end_time": "02:00"}
+        )
+        self.assertEqual(result["date"], "2026-11-20")
+        self.assertEqual(result["end_date"], "2026-11-21")
+
+    def test_end_time_before_start_time_keeps_an_explicit_end_date(self):
+        result = _validate_suggestion(
+            {
+                **self.valid_data,
+                "start_time": "22:00",
+                "end_date": "2026-11-23",
+                "end_time": "02:00",
+            }
+        )
+        self.assertEqual(result["end_date"], "2026-11-23")
+
+    def test_end_date_before_start_date_is_dropped(self):
+        result = _validate_suggestion({**self.valid_data, "end_date": "2026-11-19"})
+        self.assertIsNone(result["end_date"])
+
+    def test_same_day_event_gets_no_end_date(self):
+        result = _validate_suggestion(self.valid_data)
+        self.assertIsNone(result["end_date"])
+
+    def test_no_end_day_guess_without_a_start_date(self):
+        result = _validate_suggestion(
+            {
+                **self.valid_data,
+                "date": None,
+                "start_time": "22:00",
+                "end_time": "02:00",
+            }
+        )
+        self.assertIsNone(result["end_date"])
+        self.assertEqual(result["missing_fields"], ["date"])
 
     def test_unknown_fields_are_rejected(self):
         self.valid_data["extra"] = "unexpected"
@@ -230,7 +287,7 @@ class AIEventServiceTests(SimpleTestCase):
 
     def test_validate_and_generate_input_error_handling(self):
         with self.assertRaises(EventSuggestionError):
-            _validate_suggestion({**self.valid_data, "start_time": "99:99"})
+            _validate_suggestion({**self.valid_data, "start_time": 1800})
         with self.assertRaises(EventSuggestionError):
             _validate_suggestion({**self.valid_data, "title": "A" * 201})
         with self.assertRaises(EventSuggestionError):

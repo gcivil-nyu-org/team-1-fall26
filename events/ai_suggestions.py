@@ -125,6 +125,15 @@ EVENT_SCHEMA = {
 }
 
 
+# What the AI panel calls each required field the suggestion left empty.
+MISSING_FIELD_LABELS = {
+    "title": "Title",
+    "date": "Date",
+    "start_time": "Start time",
+    "end_time": "End time",
+}
+
+
 class EventSuggestionError(Exception):
     """Raised when an AI event suggestion cannot be generated."""
 
@@ -159,13 +168,17 @@ def _validate_suggestion(data):
 
         result[field] = value
 
-    # Validate dates
+    # Validate and normalize dates. A value the model got wrong is dropped, so it
+    # shows as missing and the rest of the suggestion is kept. fromisoformat also
+    # accepts forms like "20261120", which a date input can't show: always write
+    # YYYY-MM-DD back.
     for field in ("date", "end_date"):
         if result[field]:
             try:
-                date.fromisoformat(result[field])
-            except ValueError as error:
-                raise EventSuggestionError(f"Invalid {field}.") from error
+                result[field] = date.fromisoformat(result[field]).isoformat()
+            except ValueError:
+                logger.info("AI suggestion had an unreadable %s; dropped it.", field)
+                result[field] = None
 
     # Validate and normalize times
     for field in ("start_time", "end_time"):
@@ -178,8 +191,11 @@ def _validate_suggestion(data):
 
                 result[field] = parsed_time.strftime("%H:%M")
 
-            except ValueError as error:
-                raise EventSuggestionError(f"Invalid {field}.") from error
+            except ValueError:
+                logger.info("AI suggestion had an unreadable %s; dropped it.", field)
+                result[field] = None
+
+    _resolve_end_day(result)
 
     # Field length restrictions
     if result["title"] and len(result["title"]) > 200:
@@ -206,6 +222,28 @@ def _validate_suggestion(data):
     result["missing_fields"] = missing_fields
 
     return result
+
+
+def _resolve_end_day(result):
+    """Put the end of the suggested event on the right day.
+
+    An end date before the start date can't be right, so it is dropped. With no end
+    date, an end time before the start time ("10pm to 2am") means the event ends on
+    the next day.
+    """
+    if not result["date"]:
+        return
+    start_day = date.fromisoformat(result["date"])
+    if result["end_date"] and date.fromisoformat(result["end_date"]) < start_day:
+        logger.info("AI suggestion ended before it started; dropped the end date.")
+        result["end_date"] = None
+    if (
+        not result["end_date"]
+        and result["start_time"]
+        and result["end_time"]
+        and result["end_time"] < result["start_time"]
+    ):
+        result["end_date"] = (start_day + timedelta(days=1)).isoformat()
 
 
 def _upcoming_days(today):
