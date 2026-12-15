@@ -240,6 +240,81 @@ class AIEventSuggestionViewTests(TestCase):
         self.assertNotContains(response, "StartTime")
         self.assertContains(response, "Review and edit the details in the form above")
 
+    def _raw(self, **changes):
+        """What Groq answers, before validation."""
+        return {
+            "title": "Family dinner",
+            "date": "2026-11-20",
+            "start_time": "18:00",
+            "end_date": None,
+            "end_time": "20:00",
+            "location": "Olive Garden",
+            **changes,
+        }
+
+    @patch("events.views.generate_event_suggestion")
+    def test_malformed_time_keeps_the_rest_of_the_suggestion(self, mock_ai):
+        mock_ai.return_value = _validate_suggestion(self._raw(start_time="6 PM"))
+        self.client.force_login(self.caregiver)
+
+        response = self.generate()
+
+        self.assertTrue(response.context["ai_suggestion_generated"])
+        self.assertEqual(response.context["ai_form"].non_field_errors(), [])
+        form = response.context["form"]
+        self.assertEqual(form["title"].value(), "Family dinner")
+        self.assertEqual(form["date"].value(), "2026-11-20")
+        self.assertEqual(form["location"].value(), "Olive Garden")
+        self.assertFalse(form["start_time"].value())
+        self.assertContains(response, "<li>Start time</li>", html=True)
+        self.assertNotContains(response, "Invalid start_time")
+
+    @patch("events.views.generate_event_suggestion")
+    def test_compact_date_fills_the_date_input(self, mock_ai):
+        mock_ai.return_value = _validate_suggestion(self._raw(date="20261120"))
+        self.client.force_login(self.caregiver)
+
+        response = self.generate()
+
+        self.assertContains(response, 'value="2026-11-20"')
+        self.assertNotContains(response, 'value="20261120"')
+
+    @patch("events.views.generate_event_suggestion")
+    def test_all_missing_fields_get_readable_labels(self, mock_ai):
+        mock_ai.return_value = _validate_suggestion(
+            self._raw(title=None, date=None, start_time=None, end_time=None)
+        )
+        self.client.force_login(self.caregiver)
+
+        response = self.generate()
+
+        self.assertEqual(
+            response.context["ai_missing_labels"],
+            ["Title", "Date", "Start time", "End time"],
+        )
+        for label in ("Title", "Date", "Start time", "End time"):
+            self.assertContains(response, f"<li>{label}</li>", html=True)
+
+    @patch("events.views.generate_event_suggestion")
+    def test_complete_suggestion_shows_no_missing_list(self, mock_ai):
+        mock_ai.return_value = _validate_suggestion(self._raw())
+        self.client.force_login(self.caregiver)
+
+        response = self.generate()
+
+        self.assertEqual(response.context["ai_missing_labels"], [])
+        self.assertNotContains(response, "Required information is missing")
+
+    @patch("events.views.generate_event_suggestion")
+    def test_same_day_suggestion_leaves_end_day_unticked(self, mock_ai):
+        mock_ai.return_value = _validate_suggestion(self._raw())
+        self.client.force_login(self.caregiver)
+
+        response = self.generate()
+
+        self.assertFalse(response.context["form"]["end_date"].value())
+        self.assertNotContains(response, "data-toggle-end-date checked")
+
     @patch("events.views.generate_event_suggestion")
     def test_overnight_suggestion_saves_as_ending_the_next_day(self, mock_ai):
         # The real validator turns "10pm to 2am" into an event that ends the next day.
