@@ -143,11 +143,11 @@
             <fieldset class="who-pick" aria-describedby="who-help">
                 <legend id="participants-heading">Who’s going</legend>
                 {% if event.private_after_removal %}
-                    <p class="span" data-private-after-removal>Only parents see this plan now, because the person going left the family. Saving with nobody picked makes it a whole-family plan; pick people to keep it to them.</p>
+                    <p class="span" data-private-after-removal>Only parents see this plan now, because the person going left the family. Saving with nobody picked makes it a plan for all members; pick people to keep it to them.</p>
                 {% endif %}
                 <div class="who-summary" data-who-summary>
                     <div class="who-chips" data-who-chips>
-                        <span class="pill whole-family-pill" data-who-empty>Whole family</span>
+                        <span class="pill whole-family-pill" data-who-empty>All members</span>
                         <span class="who-selected-avatars" data-who-selected-avatars></span>
                     </div>
                     <button type="button" class="btn btn-quiet btn-small who-toggle-btn" data-who-toggle aria-expanded="false">
@@ -164,7 +164,7 @@
                             <p class="span">No family members can be picked yet.</p>
                         {% endfor %}
                     </div>
-                    <small id="who-help">Parents can see all family plans. Kids see plans they’re included in and whole-family plans. Pick nobody for a whole-family plan.</small>
+                    <small id="who-help">Parents can see all family plans. Kids see plans they’re included in and plans for all members. Pick nobody to include all members.</small>
                 </div>
                 {{ form.participants.errors }}
             </fieldset>
@@ -188,7 +188,7 @@
                 <div class="field check-field field-ride-toggle">
                     <div class="check">
                         {{ form.requires_transport }}
-                        <label for="{{ form.requires_transport.id_for_label }}">Someone needs a ride<small>Choose who drives family members there and back.</small></label>
+                        <label for="{{ form.requires_transport.id_for_label }}">Someone needs a ride<small>Choose who drives members there and back.</small></label>
                     </div>
                     {{ form.requires_transport.errors }}
                 </div>
@@ -224,7 +224,7 @@
                 <p class="span" role="status" data-review-prompt>{% if form.errors %}Not saved yet. Fix the details above, then check again.{% else %}{% if is_edit %}Looks right? Save your changes, or change anything above.{% else %}Looks right? Add it, or change anything above.{% endif %}{% endif %}</p>
                 <div class="facts">
                     <div class="row"><div class="grow"><b data-review-title>{{ event_details.title }}</b><small data-review-when>{{ event_details.starts_at|date:"l j F" }}, {{ event_details.starts_at|clock }} to {% if event_details.starts_at|date:"Y-m-d" != event_details.ends_at|date:"Y-m-d" %}{{ event_details.ends_at|date:"D j M" }}, {% endif %}{{ event_details.ends_at|clock }} ({{ timezone_name }})</small></div></div>
-                    <div class="row"><div class="grow"><b>Who’s going</b><small translate="no" data-review-participants>{% for participant in form.cleaned_data.participants %}{{ participant|person }}{% if not forloop.last %}, {% endif %}{% empty %}Whole family{% endfor %}</small></div></div>
+                    <div class="row"><div class="grow"><b>Who’s going</b><small translate="no" data-review-participants>{% for participant in form.cleaned_data.participants %}{{ participant|person }}{% if not forloop.last %}, {% endif %}{% empty %}All members{% endfor %}</small></div></div>
                     <div class="row"><div class="grow"><b>Where</b><small data-review-where>{{ event_details.location|default:"No place set" }}{% if event_details.location %}, {{ event_details.get_transport_mode_display|lower }}{% endif %}</small></div></div>
                     <div class="row"><div class="grow"><b>Drivers</b><small data-review-drivers>{% if event_details.requires_transport %}{% include "events/_driver_summary.html" with event=event_details %}{% else %}No transportation requested{% endif %}</small></div></div>
                     <div class="row"><div class="grow"><b>Status</b><small data-review-status-label>{% if event_details.is_tentative %}Not confirmed yet{% else %}Confirmed{% endif %}</small></div></div>

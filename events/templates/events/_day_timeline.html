@@ -14,7 +14,7 @@
             <ul>
                 {% for item in timeline.all_day %}
                     {% with first=item.members.0 %}
-                    <li><a class="allday-chip{% if item.event.is_tentative %} tent{% endif %}" href="{% url 'events:detail' item.event.pk %}?{{ timezone_query }}" data-dialog{% if first %} data-hue="{{ first.hue }}"{% if first.custom_color %} style="--hue: {{ first.custom_color }}"{% endif %}{% endif %}><b>{{ item.event.title }}</b> <span translate="no">{% for member in item.members %}{{ member.user|person }}{% if not forloop.last %}, {% endif %}{% empty %}Whole family{% endfor %}</span>{% if item.event.is_tentative %}<span class="sr-only">, not confirmed yet</span>{% endif %}</a></li>
+                    <li><a class="allday-chip{% if item.event.is_tentative %} tent{% endif %}" href="{% url 'events:detail' item.event.pk %}?{{ timezone_query }}" data-dialog{% if first %} data-hue="{{ first.hue }}"{% if first.custom_color %} style="--hue: {{ first.custom_color }}"{% endif %}{% endif %}><b>{{ item.event.title }}</b> <span translate="no">{% for member in item.members %}{{ member.user|person }}{% if not forloop.last %}, {% endif %}{% empty %}All members{% endfor %}</span>{% if item.event.is_tentative %}<span class="sr-only">, not confirmed yet</span>{% endif %}</a></li>
                     {% endwith %}
                 {% endfor %}
             </ul>
@@ -34,7 +34,7 @@
         {% for lane in day.lanes %}
             <section class="lane{% if not lane.user %} lane-family{% endif %}" aria-labelledby="lane-{{ forloop.counter }}"{% if lane.user %} data-hue="{{ lane.hue }}"{% if lane.custom_color %} style="--hue: {{ lane.custom_color }}"{% endif %}{% endif %}>
                 <h3 class="colhead" id="lane-{{ forloop.counter }}">
-                    {% if lane.user %}<span class="dot" aria-hidden="true">{{ lane.user|initial }}</span><span class="lane-name" translate="no">{{ lane.user|person }}</span>{% else %}<span class="dot dot-quiet" aria-hidden="true"></span><span class="lane-name">Whole family</span>{% endif %}
+                    {% if lane.user %}<span class="dot" aria-hidden="true">{{ lane.user|initial }}</span><span class="lane-name" translate="no">{{ lane.user|person }}</span>{% else %}<span class="dot dot-quiet" aria-hidden="true"></span><span class="lane-name">All members</span>{% endif %}
                     <small{% if lane.drives %} class="has-drives"{% endif %}>{{ lane.note }}</small>
                 </h3>
                 {% if lane.drives %}
@@ -45,7 +45,7 @@
                     {% if lane.more_drives %}<li class="lane-more"><a href="?{{ week_query }}">+{{ lane.more_drives }} more</a></li>{% endif %}
                 </ul>
                 {% endif %}
-                <div class="track" data-rail{% if shell.add_event_url %} tabindex="0" role="group" aria-label="{% if lane.user %}{{ lane.user|person }}’s day{% else %}Whole family’s day{% endif %}. Right-click a time, or press Shift+F10, to add an event." aria-keyshortcuts="Shift+F10"{% endif %}>
+                <div class="track" data-rail{% if shell.add_event_url %} tabindex="0" role="group" aria-label="{% if lane.user %}{{ lane.user|person }}’s day{% else %}All members’ day{% endif %}. Right-click a time, or press Shift+F10, to add an event." aria-keyshortcuts="Shift+F10"{% endif %}>
                 <ol class="plans">
                     {% for slot in lane.slots %}
                         {% if slot.event|leave_marker and lane.user == request.user or slot.event|leave_marker and not lane.user %}

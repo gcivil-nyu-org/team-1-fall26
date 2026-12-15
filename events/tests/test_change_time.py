@@ -59,13 +59,11 @@ class ChangeTimeFromEventPageTests(TestCase):
             },
         )
 
-    def test_page_shows_the_time_as_a_change_form_with_current_values(self):
+    def test_page_leaves_changing_the_time_to_edit_event(self):
         response = self.client.get(reverse("events:detail", args=[self.event.pk]))
 
-        self.assertContains(response, 'class="when-edit"')
-        self.assertContains(response, 'name="starts_date" value="2026-11-20"')
-        self.assertContains(response, 'name="starts_time" value="16:00"')
-        self.assertContains(response, 'name="ends_time" value="17:00"')
+        self.assertNotContains(response, 'class="when-edit"')
+        self.assertContains(response, reverse("events:edit", args=[self.event.pk]))
         self.assertContains(response, "Delete event")
 
     def test_changing_the_time_uses_the_events_own_time_zone(self):
@@ -172,7 +170,7 @@ class ChangeTimeFromEventPageTests(TestCase):
         self.assertContains(blocked, "Scheduling conflict:")
         self.assertContains(blocked, "Soccer practice")
         self.assertContains(blocked, 'name="allow_overlap"')
-        self.assertContains(blocked, 'class="when-edit" open')
+        self.assertContains(blocked, 'class="when-edit"')
         self.assertContains(blocked, 'name="starts_time" value="09:30"')
 
         # Without allow_overlap on direct bypass, still blocked.

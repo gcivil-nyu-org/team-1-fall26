@@ -703,9 +703,7 @@ class EventDriverForm(forms.ModelForm):
             "pickup_driver": "Pickup driver",
         }
         help_texts = {
-            "requires_transport": (
-                "Choose drivers for taking family members to and from this event."
-            ),
+            "requires_transport": ("Choose who drives members to and from this event."),
         }
 
     def __init__(self, *args, **kwargs):

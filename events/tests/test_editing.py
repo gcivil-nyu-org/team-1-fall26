@@ -597,7 +597,7 @@ class EventEditingViewTests(TestCase):
         self.event.refresh_from_db()
         self.assertFalse(self.event.participants.exists())
         self.client.force_login(self.kid)
-        self.assertContains(self.client.get(self.detail_url), "Whole family")
+        self.assertContains(self.client.get(self.detail_url), "All members")
 
     def test_saved_event_appears_on_its_new_schedule_day(self):
         self.client.post(self.url, self.data)
