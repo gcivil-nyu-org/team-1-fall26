@@ -56,6 +56,14 @@
         }
     }, true);
 
+    // An answer about the event form (a suggestion, a review or an error) opens at the form:
+    // the AI section above it would otherwise push the answer out of view.
+    function showFirst(root) {
+        var target = root.querySelector("[data-show-first]");
+        if (target) target.scrollIntoView({ block: "start" });
+    }
+    ready(function () { showFirst(document); });
+
     // ---- The sheet ----
     ready(function () {
         var sheet = document.getElementById("sheet");
@@ -149,10 +157,15 @@
                 if (sheet.dataset.ocrScript) loadScript(sheet.dataset.ocrScript);
             }
             sheet.scrollTop = 0;
-            var focus = body.querySelector(".form-error, .errorlist, [aria-invalid='true']");
+            // Only an error on show: the scan panel keeps an empty, hidden one.
+            var focus = Array.prototype.find.call(
+                body.querySelectorAll(".form-error, .errorlist, [aria-invalid='true']"),
+                function (el) { return el.getClientRects().length > 0; }
+            );
             if (focus && !focus.matches("input, select, textarea")) focus.tabIndex = -1;
             if (!focus) focus = body.querySelector("[data-autofocus]") || title;
             focus.focus({ preventScroll: true });
+            showFirst(body);
             if (status) status.textContent = title.textContent + " is open.";
         }
 

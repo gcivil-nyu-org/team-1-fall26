@@ -15,6 +15,32 @@
     <div class="layout-form">
     <div class="event-create-column" data-event-mode-shell>
         {% if can_save and not is_edit %}
+            <section class="panel ai-suggestion-panel" aria-labelledby="ai-heading">
+                <h2 id="ai-heading"{% if not ai_suggestion_generated and not form.is_bound %} data-autofocus tabindex="-1"{% endif %}>Create an event with AI</h2>
+                {% if ai_enabled %}
+                    <form method="post" action="{{ form_url }}">
+                        {% csrf_token %}
+                        <input type="hidden" name="timezone" value="{{ form.timezone.value|default:timezone_name }}">
+                        <div class="field">
+                            <label for="{{ ai_form.description.id_for_label }}">{{ ai_form.description.label }}</label>
+                            {{ ai_form.description }}
+                            {{ ai_form.description.errors }}
+                            <small>{{ ai_form.description.help_text }}</small>
+                        </div>
+                        {{ ai_form.non_field_errors }}
+                        <div class="actions">
+                            <button class="btn" type="submit" name="action" value="generate_suggestion">Generate suggestion</button>
+                        </div>
+                    </form>
+                {% else %}
+                    <p class="notice" role="status">
+                        <strong>AI suggestions are unavailable right now.</strong>
+                        The AI suggestion service is not configured on this server.
+                        You can still enter event details manually below or use Scan Event.
+                    </p>
+                {% endif %}
+            </section>
+            <div class="or">or add an event yourself</div>
             <div class="event-mode-tabs" data-event-mode-tabs role="tablist" aria-label="Choose how to enter event details">
                 <button
                     type="button"
@@ -44,10 +70,23 @@
             class="event-mode-panel"
             id="panel-manual-entry"
             {% if can_save and not is_edit %}role="tabpanel" aria-labelledby="tab-manual-entry" data-event-tabpanel="manual"{% endif %}>
-            <form class="panel event-form" data-event-form id="event-form" method="post" action="{{ form_url }}"{% if is_edit and event %} data-event-resource="{{ event.pk }}" data-event-schedule-url="{{ event_schedule_url }}"{% endif %}>
+            <form class="panel event-form" data-event-form id="event-form" method="post" action="{{ form_url }}"{% if ai_suggestion_generated or form.is_bound %} data-show-first{% endif %}{% if is_edit and event %} data-event-resource="{{ event.pk }}" data-event-schedule-url="{{ event_schedule_url }}"{% endif %}>
                 {% csrf_token %}
                 {% for field in form.hidden_fields %}{{ field }}{% endfor %}
                 <div class="notice ocr-form-banner" data-ocr-form-banner role="status" hidden></div>
+                {% if ai_suggestion_generated %}
+                    <div class="notice" role="status" data-ai-result data-autofocus tabindex="-1">
+                        <strong>Suggestion ready.</strong>
+                        Review and edit the details below before saving.
+                    </div>
+                {% endif %}
+                {% if ai_missing_labels %}
+                    <div class="form-error" role="alert" data-ai-result>
+                        <strong>Required information is missing:</strong>
+                        <ul>{% for label in ai_missing_labels %}<li>{{ label }}</li>{% endfor %}</ul>
+                        <p>Please complete these fields before saving.</p>
+                    </div>
+                {% endif %}
                 {% if conflict_message %}<div class="form-error" role="alert"><p><b>{{ conflict_message }}</b></p></div>{% endif %}
                 {% if form.errors %}
             <div class="form-error" role="alert" id="event-errors">
@@ -216,75 +255,6 @@
                 {% if can_save %}<button class="btn" type="submit" name="action" value="save">{% if is_edit %}Save changes{% else %}Add event{% endif %}</button>{% endif %}
             </div>
         </form>
-
-        {% if can_save and not is_edit %}
-        <section class="panel ai-suggestion-panel">
-            <h2>Create an event with AI</h2>
-
-            {% if ai_enabled %}
-            <p class="span">
-                Describe your family event in your own words.
-                Syncmily will suggest the details for you to review.
-            </p>
-
-            <form method="post" action="{{ form_url }}">
-                {% csrf_token %}
-
-                <div class="field">
-                    <label for="{{ ai_form.description.id_for_label }}">
-                        Describe your event
-                    </label>
-                    {{ ai_form.description }}
-                    {{ ai_form.description.errors }}
-                    <small>{{ ai_form.description.help_text }}</small>
-                </div>
-
-                {{ ai_form.non_field_errors }}
-
-                <input
-                    type="hidden"
-                    name="timezone"
-                    value="{{ form.timezone.value|default:timezone_name }}"
-                >
-
-                <div class="actions">
-                    <button
-                        class="btn"
-                        type="submit"
-                        name="action"
-                        value="generate_suggestion">
-                        Generate suggestion
-                    </button>
-                </div>
-            </form>
-
-            {% if ai_suggestion_generated %}
-                <div class="notice" role="status">
-                    <strong>Suggestion ready</strong>
-                    Review and edit the details in the form above before saving.
-                </div>
-            {% endif %}
-
-            {% if ai_missing_labels %}
-                <div class="form-error" role="alert">
-                    <strong>Required information is missing:</strong>
-                    <ul>
-                        {% for label in ai_missing_labels %}
-                            <li>{{ label }}</li>
-                        {% endfor %}
-                    </ul>
-                    <p>Please complete these fields before saving.</p>
-                </div>
-            {% endif %}
-            {% else %}
-                <p class="notice" role="status">
-                    <strong>AI suggestions are unavailable right now.</strong>
-                    The AI suggestion service is not configured on this server.
-                    You can still enter event details manually above or use Scan Event.
-                </p>
-            {% endif %}
-        </section>
-        {% endif %}
         </div>
 
         {% if can_save and not is_edit %}
