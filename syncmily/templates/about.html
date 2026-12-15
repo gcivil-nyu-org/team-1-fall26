@@ -1,0 +1,24 @@
+{% extends 'events/_paint_page.html' %}
+{% block title %}About Syncmily{% endblock %}
+{% block content %}
+    <article class="panel prose">
+        <h1>Syncmily</h1>
+        <p>Syncmily is a shared calendar for families. It keeps everyone’s week in one place: who has what, who drives, and where plans overlap.</p>
+        <h2>What it does</h2>
+        <ul>
+            <li>Shows each family member’s plans side by side, by day, week or month.</li>
+            <li>Warns when plans overlap or leave too little time to travel.</li>
+            <li>Tracks who does drop-off and pick-up, and when to leave.</li>
+            <li>Gives the family a private chat and shared checklists.</li>
+        </ul>
+        <h2>How Syncmily uses Google</h2>
+        <p>Both are optional. You can use Syncmily with a username and password.</p>
+        <ul>
+            <li><b>Continue with Google</b> uses your Google account ID and email address to sign you in.</li>
+            <li><b>Connect Google Calendar</b> reads events from your main calendar so they show up next to the family’s plans. Syncmily can’t add, change or delete anything in Google Calendar.</li>
+        </ul>
+        <p>The <a href="{% url 'privacy' %}">privacy policy</a> explains what Syncmily stores, who sees it and how to remove it.</p>
+        {% if not user.is_authenticated %}<p class="actions start"><a class="btn" href="{% url 'accounts:signup' %}">Create a family</a> <a class="btn btn-quiet" href="{% url 'accounts:login' %}">Sign in</a></p>{% endif %}
+        {% if support_email %}<p class="note">Questions? Write to <a href="mailto:{{ support_email }}">{{ support_email }}</a>.</p>{% endif %}
+    </article>
+{% endblock %}

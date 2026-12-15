@@ -121,7 +121,7 @@ class ParentDayTests(TestCase):
             ["Lucia's dentist", "Tomas's swim", "Family dinner", "Parents' night out"],
         )
         self.assertIn("4 family plans left today.", pop_up)
-        self.assertIn("Whole family", pop_up)
+        self.assertIn("All members", pop_up)
         self.assertIn('You, <span translate="no">Mateo</span>', pop_up)
 
     def test_puts_their_drives_and_the_rides_with_no_driver_first(self):

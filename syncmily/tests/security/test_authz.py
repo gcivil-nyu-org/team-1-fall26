@@ -22,12 +22,14 @@ OCR are mocked and their call counts asserted.
 """
 
 import hashlib
+import json
 from datetime import timedelta
 from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core import serializers, signing
 from django.core.cache import cache
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 from django.test import Client, TestCase
 from django.urls import reverse
@@ -84,13 +86,18 @@ def snapshot():
         CalendarConnection,
         ChatMessage,
     ):
-        data = serializers.serialize("json", model.objects.order_by("pk"))
-        if model is User:
-            # Logins write last_login and the session hash; those are not tenant data.
-            data = serializers.serialize(
-                "json", model.objects.order_by("pk"), fields=("username", "is_active")
-            )
-        digest.update(data.encode())
+        # Logins write last_login and the session hash; those are not tenant data.
+        fields = ("username", "is_active") if model is User else None
+        rows = serializers.serialize(
+            "python", model.objects.order_by("pk"), fields=fields
+        )
+        for row in rows:
+            # The database returns many-to-many ids in whatever order its query plan
+            # gives, so the same data could hash differently: sort them.
+            for name, value in row["fields"].items():
+                if isinstance(value, list):
+                    row["fields"][name] = sorted(value)
+        digest.update(json.dumps(rows, cls=DjangoJSONEncoder).encode())
     return digest.hexdigest()
 
 

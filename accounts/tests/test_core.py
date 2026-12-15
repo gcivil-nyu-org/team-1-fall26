@@ -268,7 +268,7 @@ class MemberInvitationTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(Membership.objects.count(), 1)
-        self.assertContains(response, "already in your workspace")
+        self.assertContains(response, "already has an invite waiting")
 
     def test_member_cannot_sign_in_before_confirming(self):
         membership = self.invite("kid@example.com", Membership.Role.KID)

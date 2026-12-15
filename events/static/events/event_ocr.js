@@ -1116,6 +1116,8 @@
 
                 const ev = candidate.event;
                 clearFormOcrHints(form);
+                // The scan replaces an AI suggestion, so its notes no longer apply.
+                form.querySelectorAll("[data-ai-result]").forEach((el) => el.remove());
 
                 const titleInput = form.querySelector('[name="title"]');
                 const dateInput = form.querySelector('[name="date"]');

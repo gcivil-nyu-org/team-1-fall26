@@ -2,8 +2,11 @@ import json
 import logging
 import re
 
+from django.conf import settings
 from django.http import HttpResponse, HttpResponseNotAllowed
+from django.shortcuts import render
 from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_safe
 
 from syncmily import ratelimit
 
@@ -29,6 +32,18 @@ def _first_report(data):
         return {}
     body = data.get("csp-report") or data.get("body") or {}
     return body if isinstance(body, dict) else {}
+
+
+@require_safe
+def about(request):
+    """What Syncmily is, readable without signing in: Google's OAuth verification
+    needs a public home page that isn't a login page."""
+    return render(request, "about.html", {"support_email": settings.SUPPORT_EMAIL})
+
+
+@require_safe
+def privacy(request):
+    return render(request, "privacy.html", {"support_email": settings.SUPPORT_EMAIL})
 
 
 @csrf_exempt

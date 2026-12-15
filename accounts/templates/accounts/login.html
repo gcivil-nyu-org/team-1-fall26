@@ -6,6 +6,7 @@
             {% include 'events/_flashes.html' %}
             {% if google_sign_in %}
                 {% include 'accounts/_google_button.html' %}
+                {% if google_unfinished %}<p class="note" role="status"><b>Didn’t get through with Google?</b> If Google showed “Access blocked” or another error, sign in with your username and password below. No password yet? <a href="{% url 'accounts:password_reset' %}">Set one by email</a>.</p>{% endif %}
                 <div class="or">or use your username</div>
             {% endif %}
             <form method="post">

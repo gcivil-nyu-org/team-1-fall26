@@ -575,7 +575,7 @@ class AuthControls(AuthBase):
     def test_cov_open_redirect_calendar_connect_next(self):
         admin, workspace = self.family()
         creds = SimpleNamespace(
-            granted_scopes=["https://www.googleapis.com/auth/calendar.readonly"],
+            granted_scopes=["https://www.googleapis.com/auth/calendar.events.readonly"],
             refresh_token="r",
             token="t",
             expiry=None,

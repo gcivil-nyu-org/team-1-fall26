@@ -1061,6 +1061,8 @@ def route_table(w):
     r = reverse
     return {
         "home": ("/", {}),
+        "about": (r("about"), {}),
+        "privacy": (r("privacy"), {}),
         # events
         "events:list": (r("events:list"), {}),
         "events:choose_workspace": (
@@ -1123,6 +1125,7 @@ def route_table(w):
         ),
         "accounts:resend_invite": (r("accounts:resend_invite", args=[ws, mem]), {}),
         "accounts:remove_member": (r("accounts:remove_member", args=[ws, mem]), {}),
+        "accounts:leave_workspace": (r("accounts:leave_workspace", args=[ws]), {}),
         "accounts:dashboard": (r("accounts:dashboard"), {}),
         "accounts:day_seen": (r("accounts:day_seen"), {}),
         "accounts:profile": (

@@ -135,7 +135,9 @@ class DriverAssignmentTests(TestCase):
         )
         self.assertContains(response, "Not assigned")
         response = self.client.post(self.detail_url, {}, follow=True)
-        self.assertContains(response, "No transportation requested")
+        # No ride, no drivers on show: only the folded form still offers them.
+        self.assertFalse(response.context["shows_drivers"])
+        self.assertNotContains(response, "driver-summary")
         self.event.refresh_from_db()
         self.assertFalse(self.event.requires_transport)
         self.assertIsNone(self.event.pickup_driver)

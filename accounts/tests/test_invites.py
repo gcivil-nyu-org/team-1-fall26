@@ -116,11 +116,12 @@ class InviteDeliveryTests(TestCase):
         kid = self.invite(email="")
         url = self.accept_url(make_invite_token(kid))
         original_session = self.client.session.session_key
-        with patch("accounts.views.get_membership_from_token") as lookup:
-            for response in (self.client.get(url), self.client.post(url)):
-                self.assertContains(response, "private browser window", status_code=409)
-                self.assertNotContains(response, "new_password1", status_code=409)
-        lookup.assert_not_called()
+        for response in (self.client.get(url), self.client.post(url)):
+            self.assertContains(response, "private browser window", status_code=409)
+            self.assertNotContains(response, "new_password1", status_code=409)
+            # Nothing about the family or the invited person leaks to this account.
+            self.assertNotContains(response, kid.user.username, status_code=409)
+            self.assertNotContains(response, "invited you as", status_code=409)
         self.assertEqual(self.client.session.session_key, original_session)
         self.assertEqual(self.client.session["_auth_user_id"], str(self.admin.pk))
         kid.refresh_from_db()

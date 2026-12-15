@@ -37,6 +37,11 @@ urlpatterns = [
         name="remove_member",
     ),
     path(
+        "workspaces/<uuid:workspace_id>/leave/",
+        views.leave_workspace,
+        name="leave_workspace",
+    ),
+    path(
         "dashboard/",
         views.dashboard,
         name="dashboard",

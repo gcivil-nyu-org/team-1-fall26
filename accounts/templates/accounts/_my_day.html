@@ -36,7 +36,7 @@
                 <div>
                     <b>{{ event.title }}</b>
                     {% if event.is_tentative %}<span class="my-day-maybe">Not sure yet</span>{% endif %}
-                    {% if briefing.for_parent %}<span class="my-day-who">{% for person in item.people %}{% if person == request.user %}You{% else %}<span translate="no">{{ person|person }}</span>{% endif %}{% if not forloop.last %}, {% endif %}{% empty %}Whole family{% endfor %}</span>{% endif %}
+                    {% if briefing.for_parent %}<span class="my-day-who">{% for person in item.people %}{% if person == request.user %}You{% else %}<span translate="no">{{ person|person }}</span>{% endif %}{% if not forloop.last %}, {% endif %}{% empty %}All members{% endfor %}</span>{% endif %}
                     {% if event.location %}<span class="my-day-where"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 14.5s4.5-4.2 4.5-8a4.5 4.5 0 0 0-9 0c0 3.8 4.5 8 4.5 8z" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="6.5" r="1.6" fill="currentColor"/></svg>{{ event.location }}</span>{% endif %}
                     {% for clash in item.clashes %}<span class="my-day-flag">Overlaps {{ clash.event.title }} for {% for person in clash.people %}{% if person == request.user %}you{% else %}<span translate="no">{{ person|person }}</span>{% endif %}{% if not forloop.last %} and {% endif %}{% endfor %}</span>{% endfor %}
                     {% if event.requires_transport %}

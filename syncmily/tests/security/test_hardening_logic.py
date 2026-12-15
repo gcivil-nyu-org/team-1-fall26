@@ -553,10 +553,13 @@ class StateAbuseTests(TestCase):
         response = Client().get(reverse("accounts:accept_invite", args=[old]))
         self.assertEqual(response.status_code, 400)
 
-    def test_poc_LOGIC_invite_refuses_email_that_already_has_an_account(self):
+    def test_poc_LOGIC_inviting_an_account_holder_makes_no_second_account(self):
+        from accounts.services import make_invite_token
+
         # Sign-up says "An account with this email already exists", but an invite to
         # the same address creates a second account (in this family) and sends it the
-        # invite mail. The admin holds the link, so the admin can finish it.
+        # invite mail. The admin holds the link, so the admin can finish it. Now the
+        # invite goes to the one account, and only its signed-in owner can accept.
         other = make_family("elsewhere", kids=0, parents=0)
         victim = other["admin"]
         mail.outbox.clear()
@@ -569,9 +572,17 @@ class StateAbuseTests(TestCase):
             1,
             "a second account now holds the same email address",
         )
-        self.assertEqual(
-            len(mail.outbox), 0, "mail went to an address that has an account"
-        )
+        self.assertEqual([message.to for message in mail.outbox], [[victim.email]])
+        invite = Membership.objects.get(workspace=self.workspace, user=victim)
+        self.assertTrue(invite.is_pending)
+        before = victim.password
+        link = reverse("accounts:accept_invite", args=[make_invite_token(invite)])
+        for client in (Client(), client_for(self.admin)):
+            client.post(link, {"new_password1": PASSWORD, "new_password2": PASSWORD})
+        invite.refresh_from_db()
+        victim.refresh_from_db()
+        self.assertTrue(invite.is_pending)
+        self.assertEqual(victim.password, before)
 
     # --- concurrent edits -------------------------------------------------------
 
@@ -1578,7 +1589,7 @@ class LengthAndPrivacyTests(TestCase):
         client_for(self.f["admin"]).post(
             reverse("accounts:remove_member", args=[workspace.pk, membership.pk])
         )
-        self.assertFalse(get_user_model().objects.filter(pk=kid_a.pk).exists())
+        self.assertFalse(Membership.objects.filter(pk=membership.pk).exists())
         response = client_for(kid_b).get(reverse("events:detail", args=[event.pk]))
         self.assertEqual(
             response.status_code,

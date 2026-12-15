@@ -93,7 +93,7 @@ class ProgressiveEventFormTests(TestCase):
         self.assertContains(response, "data-who-summary")
         self.assertContains(response, "data-who-chips")
         self.assertContains(response, "data-who-empty")
-        self.assertContains(response, "Whole family")
+        self.assertContains(response, "All members")
         self.assertContains(response, "data-who-toggle")
         self.assertContains(response, "data-who-drawer hidden")
 

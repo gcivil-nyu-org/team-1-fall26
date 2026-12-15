@@ -101,34 +101,60 @@ def new_invite_nonce():
     return secrets.token_urlsafe(16)[:22]
 
 
+class InviteRefused(Exception):
+    """This address can't be invited to this family. The message is for the admin."""
+
+
+def is_unused_placeholder(user):
+    """True for the inactive account an invite made, before anyone has used it."""
+    return (
+        not user.is_active
+        and not user.has_usable_password()
+        and user.last_login is None
+    )
+
+
+def _account_for_invite(email, role):
+    """The account an invite belongs to: the one that holds the address, or else a new
+    placeholder with no password. One address never gets a second account."""
+    User = get_user_model()
+    holder = (
+        User.objects.select_for_update().filter(email__iexact=email).first()
+        if email
+        else None
+    )
+    if holder is None:
+        user = User(username=next_member_username(role), email=email, is_active=False)
+        user.set_unusable_password()
+        user.save()
+        return user
+    # Someone switched this account off on purpose; an invite must not revive it.
+    if not holder.is_active and not is_unused_placeholder(holder):
+        raise InviteRefused(ADDRESS_UNAVAILABLE_MESSAGE)
+    return holder
+
+
 def invite_member(*, workspace, invited_by, email, role, attempts=3):
     """
-    Create an inactive account for a new member. It has no password until
-    the member opens the invite link and chooses one.
+    Invite someone to a family. An address that already has an account gets a pending
+    membership on that account; any other gets an inactive placeholder account, with
+    no password until its owner opens the link and chooses one. Nobody is in the
+    family until they accept (accept_invitation).
 
     The members page checks the invite limits and the family size first
-    (invite_refusal, create_invite); this only creates the rows.
-
-    One address belongs to one account. The invite form refuses an address another
-    account holds; if one gets here anyway (two invites at once), the invite is made
-    without an email and the admin shares the link (findings AUTH-07).
+    (invite_refusal, create_invite); this only creates the rows. Raises
+    InviteRefused when the person is already in the family or already invited.
     """
     if workspace.primary_admin_id != invited_by.pk:
         raise PermissionError("Only the primary admin can invite members.")
 
-    User = get_user_model()
-
     for attempt in range(attempts):
         try:
             with transaction.atomic():
-                user = User(
-                    username=next_member_username(role),
-                    email="" if email and email_is_held(email) else email,
-                    is_active=False,
-                )
-                user.set_unusable_password()
-                user.save()
-
+                user = _account_for_invite(email, role)
+                refusal = existing_member_refusal(workspace, user)
+                if refusal:
+                    raise InviteRefused(refusal)
                 membership = Membership.objects.create(
                     workspace=workspace,
                     user=user,
@@ -139,20 +165,29 @@ def invite_member(*, workspace, invited_by, email, role, attempts=3):
             record_invite_send(invited_by)
             return membership
         except IntegrityError:
-            # Another invite took the same username first; pick the next one.
+            # Another invite took the same username or address first; look again.
             if attempt == attempts - 1:
                 raise
 
 
+def existing_member_refusal(workspace, user):
+    """Why this account can't be invited to this family again, or None."""
+    if user.pk == workspace.primary_admin_id:
+        return ALREADY_MEMBER_MESSAGE
+    membership = Membership.objects.filter(workspace=workspace, user=user).first()
+    if membership is None:
+        return None
+    return ALREADY_INVITED_MESSAGE if membership.is_pending else ALREADY_MEMBER_MESSAGE
+
+
 def remove_member(*, workspace, removed_by, membership_id):
     """
-    Take someone out of the family for good, so their email is free for a new
-    account or invite. Returns the removed user's display name, or None when
-    there was nobody to remove (already gone, or not in this workspace).
+    Take someone out of this family, or cancel their invite. Returns a name for the
+    message, or None when there was nobody to remove (already gone, or not in this
+    workspace).
 
-    Plans and checklists they made stay with the family, handed to the primary
-    admin. Events copied in from their own Google Calendar, their chat messages,
-    colours and calendar connections are deleted with the account.
+    Only this family changes: the person keeps their account and every other family.
+    The one account that goes is an invite's placeholder that nobody ever used.
     """
     if workspace.primary_admin_id != removed_by.pk:
         raise PermissionError("Only the primary admin can remove members.")
@@ -169,110 +204,11 @@ def remove_member(*, workspace, removed_by, membership_id):
         user = membership.user
         if user.pk in (workspace.primary_admin_id, removed_by.pk):
             raise PermissionError("The primary admin can't be removed.")
-
-        admin_id = workspace.primary_admin_id
-        name = (user.first_name or "").strip() or user.get_username()
+        name = member_label(membership)
         removed_id = user.pk
-        has_other_workspaces = (
-            Workspace.objects.filter(primary_admin=user)
-            .exclude(pk=workspace.pk)
-            .exists()
-            or Membership.objects.filter(user=user)
-            .exclude(workspace=workspace)
-            .exists()
-        )
-        tokens = []
-
-        if has_other_workspaces:
-            from chat.models import ChatMessage
-            from events.models import TripStart
-
-            for connection in user.calendar_connections.filter(
-                workspace=workspace
-            ).defer("access_token", "refresh_token"):
-                try:
-                    tokens.append(connection.refresh_token or connection.access_token)
-                except ImproperlyConfigured:
-                    continue
-            Event.objects.filter(
-                workspace=workspace, created_by=user, source=Event.Source.GOOGLE
-            ).delete()
-            conn_qs = user.calendar_connections.filter(workspace=workspace)
-            Event.objects.filter(calendar_connection__in=conn_qs).delete()
-            conn_qs._raw_delete(conn_qs.db)
-            only_this_person = (
-                Event.objects.filter(
-                    workspace=workspace,
-                    pk__in=Event.participants.through.objects.filter(
-                        user=user, event__workspace=workspace
-                    ).values("event_id"),
-                )
-                .annotate(people=Count("participants"))
-                .filter(people=1)
-                .values("pk")
-            )
-            Event.objects.filter(pk__in=only_this_person).update(
-                private_after_removal=True, version=F("version") + 1
-            )
-            Event.participants.through.objects.filter(
-                user=user, event__workspace=workspace
-            ).delete()
-            Event.objects.filter(workspace=workspace, created_by=user).update(
-                created_by_id=admin_id, version=F("version") + 1
-            )
-            Checklist.objects.filter(workspace=workspace, created_by=user).update(
-                created_by_id=admin_id, version=F("version") + 1
-            )
-            Membership.objects.filter(workspace=workspace, invited_by=user).update(
-                invited_by_id=admin_id
-            )
-            MemberColor.objects.filter(workspace=workspace, user=user).delete()
-            TripStart.objects.filter(event__workspace=workspace, user=user).delete()
-            ChatMessage.objects.filter(workspace=workspace, sender=user).delete()
-            membership.delete()
-            for token in filter(None, tokens):
-                transaction.on_commit(lambda token=token: google.revoke(token))
-            transaction.on_commit(
-                lambda: revoke_user_sockets(removed_id, workspace_id=workspace.pk)
-            )
-        else:
-            for connection in user.calendar_connections.defer(
-                "access_token", "refresh_token"
-            ):
-                try:
-                    tokens.append(connection.refresh_token or connection.access_token)
-                except ImproperlyConfigured:  # a token we can't read can't be revoked
-                    continue
-            Event.objects.filter(created_by=user, source=Event.Source.GOOGLE).delete()
-            # A plan only this person was part of would read as a whole-family plan once
-            # they are gone. Mark it, so kids never see it (parents still do).
-            only_this_person = (
-                Event.objects.filter(
-                    pk__in=Event.participants.through.objects.filter(user=user).values(
-                        "event_id"
-                    )
-                )
-                .annotate(people=Count("participants"))
-                .filter(people=1)
-                .values("pk")
-            )
-            Event.objects.filter(pk__in=only_this_person).update(
-                private_after_removal=True, version=F("version") + 1
-            )
-            Event.objects.filter(created_by=user).update(
-                created_by_id=admin_id, version=F("version") + 1
-            )
-            Checklist.objects.filter(created_by=user).update(
-                created_by_id=admin_id, version=F("version") + 1
-            )
-            Membership.objects.filter(invited_by=user).update(invited_by_id=admin_id)
+        _detach_member(workspace, membership)
+        if _placeholder_can_go(user):
             user.delete()
-
-            # Revoke at Google only once the account is really gone.
-            for token in filter(None, tokens):
-                transaction.on_commit(lambda token=token: google.revoke(token))
-            # Close their open chat sockets with 4403 once the removal is final.
-            transaction.on_commit(lambda: revoke_user_sockets(removed_id))
 
     logger.info(
         "Member %s removed from workspace %s by %s",
@@ -283,30 +219,178 @@ def remove_member(*, workspace, removed_by, membership_id):
     return name
 
 
-def make_invite_token(membership):
-    # "sent" and "nonce" tie the link to the latest invite: a resend moves both, so
-    # every earlier link stops working, even a resend inside the same second.
-    return signing.dumps(
-        {
-            "membership": membership.pk,
-            "sent": invite_stamp(membership),
-            "nonce": membership.invite_nonce,
-        },
-        salt=INVITE_SALT,
+def can_leave_workspace(user, workspace):
+    """Members may leave on their own. The primary admin can't (the family would have
+    nobody to run it), and neither can a kid, whose parents manage the family."""
+    return workspace.primary_admin_id != user.pk and not is_kid_account(user)
+
+
+def leave_workspace(*, workspace, user):
+    """Leave one family; the account and its other families stay as they are. Returns
+    False when the person was not a member."""
+    if not can_leave_workspace(user, workspace):
+        raise PermissionError(
+            "The primary admin can't leave their family."
+            if workspace.primary_admin_id == user.pk
+            else "Ask a parent to take you out of the family."
+        )
+    with transaction.atomic():
+        membership = (
+            Membership.objects.select_for_update()
+            .filter(workspace=workspace, user=user, accepted_at__isnull=False)
+            .first()
+        )
+        if membership is None:
+            return False
+        _detach_member(workspace, membership)
+    logger.info("Member %s left workspace %s", user.pk, workspace.pk)
+    return True
+
+
+def _detach_member(workspace, membership):
+    """Delete a membership and settle what it leaves in this family. Runs inside the
+    caller's transaction.
+
+    Plans and checklists they made stay with the family, handed to the primary
+    admin. Events copied in from their own Google Calendar, and their chat messages,
+    colour and calendar connection here, are deleted.
+    """
+    from chat.models import ChatMessage
+    from events.models import TripStart
+
+    user = membership.user
+    admin_id = workspace.primary_admin_id
+    tokens = []
+    for connection in user.calendar_connections.filter(workspace=workspace).defer(
+        "access_token", "refresh_token"
+    ):
+        try:
+            tokens.append(connection.refresh_token or connection.access_token)
+        except ImproperlyConfigured:  # a token we can't read can't be revoked
+            continue
+    Event.objects.filter(
+        workspace=workspace, created_by=user, source=Event.Source.GOOGLE
+    ).delete()
+    conn_qs = user.calendar_connections.filter(workspace=workspace)
+    Event.objects.filter(calendar_connection__in=conn_qs).delete()
+    conn_qs._raw_delete(conn_qs.db)
+    # A plan only this person was part of would read as a whole-family plan once
+    # they are gone. Mark it, so kids never see it (parents still do).
+    only_this_person = (
+        Event.objects.filter(
+            workspace=workspace,
+            pk__in=Event.participants.through.objects.filter(
+                user=user, event__workspace=workspace
+            ).values("event_id"),
+        )
+        .annotate(people=Count("participants"))
+        .filter(people=1)
+        .values("pk")
     )
+    Event.objects.filter(pk__in=only_this_person).update(
+        private_after_removal=True, version=F("version") + 1
+    )
+    Event.participants.through.objects.filter(
+        user=user, event__workspace=workspace
+    ).delete()
+    # They can't drive for a family they are no longer in.
+    for leg in ("dropoff_driver", "pickup_driver"):
+        Event.objects.filter(workspace=workspace, **{leg: user}).update(
+            **{leg: None}, version=F("version") + 1
+        )
+    Event.objects.filter(workspace=workspace, created_by=user).update(
+        created_by_id=admin_id, version=F("version") + 1
+    )
+    Checklist.objects.filter(workspace=workspace, created_by=user).update(
+        created_by_id=admin_id, version=F("version") + 1
+    )
+    Membership.objects.filter(workspace=workspace, invited_by=user).update(
+        invited_by_id=admin_id
+    )
+    MemberColor.objects.filter(workspace=workspace, user=user).delete()
+    TripStart.objects.filter(event__workspace=workspace, user=user).delete()
+    ChatMessage.objects.filter(workspace=workspace, sender=user).delete()
+    membership.delete()
+    for token in filter(None, tokens):
+        transaction.on_commit(lambda token=token: google.revoke(token))
+    # Close their open chat sockets here with 4403 once the removal is final.
+    user_id = user.pk
+    transaction.on_commit(
+        lambda: revoke_user_sockets(user_id, workspace_id=workspace.pk)
+    )
+
+
+def member_label(membership):
+    """What to call someone on the admin's pages. Until an invite is accepted that is
+    the address the admin typed: the username would tell them whether the address has
+    an account, and whose."""
+    user = membership.user
+    if membership.is_pending and user.email:
+        return user.email
+    return (user.first_name or "").strip() or user.get_username()
+
+
+def make_invite_token(membership, *, emailed=False):
+    """A signed link token. "sent" and "nonce" tie it to the latest invite: a resend
+    moves both, so every earlier link stops working, even a resend inside the same
+    second.
+
+    A link in an email also names the address it went to. Whoever opens that link
+    reads that mailbox, which the link an admin copies from the page can't show.
+    """
+    data = {
+        "membership": membership.pk,
+        "sent": invite_stamp(membership),
+        "nonce": membership.invite_nonce,
+    }
+    if emailed:
+        data["email"] = email_ident(membership.user.email)
+    return signing.dumps(data, salt=INVITE_SALT)
 
 
 def invite_stamp(membership):
     return int(membership.invited_at.timestamp())
 
 
-def invite_url(request, membership):
+def invite_url(request, membership, *, emailed=False):
     return request.build_absolute_uri(
         reverse(
             "accounts:accept_invite",
-            kwargs={"token": make_invite_token(membership)},
+            kwargs={"token": make_invite_token(membership, emailed=emailed)},
         )
     )
+
+
+def invite_expired(membership):
+    """True when a pending invite's link is too old to use; a resend renews it."""
+    age = timezone.now() - membership.invited_at
+    return membership.is_pending and age > timedelta(seconds=INVITE_MAX_AGE)
+
+
+def pending_members(workspace):
+    """A family's pending invites for the admin's pages, marked when expired."""
+    pending = list(
+        workspace.memberships.filter(accepted_at__isnull=True)
+        .exclude(user_id=workspace.primary_admin_id)
+        .select_related("user")
+    )
+    for membership in pending:
+        membership.expired = invite_expired(membership)
+        membership.label = member_label(membership)
+    return pending
+
+
+def pending_invitations(user):
+    """Invites waiting for this signed-in person. Only an account that proved its
+    address sees them, since the address is all an invite names."""
+    if not user.email or not email_verified(user):
+        return []
+    rows = Membership.objects.filter(
+        user=user,
+        accepted_at__isnull=True,
+        invited_at__gte=timezone.now() - timedelta(seconds=INVITE_MAX_AGE),
+    ).select_related("workspace", "invited_by")
+    return [{"membership": row, "token": make_invite_token(row)} for row in rows]
 
 
 # --- Invite limits (spec 3.3, 4.4) ---------------------------------------------------
@@ -321,15 +405,17 @@ INVITES_NEW_ACCOUNT_MESSAGE = (
 )
 INVITES_RECIPIENT_MESSAGE = (
     "That address already got an invite today, and a lot of invites to one address "
-    "look like spam. Copy {username}'s invite link below and send it yourself."
+    "look like spam. Copy the invite link below and send it yourself."
 )
 UNVERIFIED_INVITER_MESSAGE = (
     "Confirm your email address before you invite anyone. Use the link we emailed "
     "you, or send a new one from your profile."
 )
-ADDRESS_TAKEN_MESSAGE = (
-    "This address can't be invited. If they already use Syncmily, ask them to "
-    "share their username with you, or invite them with another address."
+ADDRESS_UNAVAILABLE_MESSAGE = "This address can't be invited. Try another address."
+ALREADY_MEMBER_MESSAGE = "Someone with this email is already in your workspace."
+ALREADY_INVITED_MESSAGE = (
+    "This person already has an invite waiting. Use Resend in the family list to send "
+    "a new link."
 )
 
 
@@ -399,14 +485,6 @@ def invites_left(user):
     return 0 if invite_refusal(user) else 1
 
 
-def email_is_held(email, *, exclude_user=None):
-    """True when any other account holds this address (any case)."""
-    holders = get_user_model().objects.filter(email__iexact=email.strip())
-    if exclude_user is not None:
-        holders = holders.exclude(pk=exclude_user.pk)
-    return holders.exists()
-
-
 def create_invite(*, workspace, invited_by, email, role):
     """The members page's invite: checks the family size (12 people, pending invites
     included) under the family's row lock, then creates the invite. Raises
@@ -428,18 +506,25 @@ def reissue_invite(membership):
     return membership
 
 
-def get_membership_from_token(token):
+def read_invite(token):
+    """(membership, expired) for an invite token. The membership is None when the
+    link can't be used; `expired` says it was real and only too old.
+
+    membership.address_proven is True when the link came from the email we sent to
+    the account's current address.
     """
-    Return the membership for an invite token, or None if the token is
-    invalid or expired.
-    """
+    expired = False
     try:
-        data = signing.loads(token, salt=INVITE_SALT, max_age=INVITE_MAX_AGE)
+        try:
+            data = signing.loads(token, salt=INVITE_SALT, max_age=INVITE_MAX_AGE)
+        except signing.SignatureExpired:
+            data = signing.loads(token, salt=INVITE_SALT)
+            expired = True
         membership_id = int(data["membership"])
         sent = int(data["sent"])
         nonce = str(data.get("nonce", ""))
     except (signing.BadSignature, KeyError, TypeError, ValueError, AttributeError):
-        return None
+        return None, False
 
     membership = (
         Membership.objects.select_related("user", "workspace", "invited_by")
@@ -451,8 +536,23 @@ def get_membership_from_token(token):
         or invite_stamp(membership) != sent
         or nonce != membership.invite_nonce
     ):
-        return None
-    return membership
+        return None, False
+    # The age counts from the invite, not from when a page last drew the link.
+    if expired or invite_expired(membership):
+        return None, True
+    address = membership.user.email
+    membership.address_proven = bool(address) and data.get("email") == email_ident(
+        address
+    )
+    return membership, False
+
+
+def get_membership_from_token(token):
+    """
+    Return the membership for an invite token, or None if the token is
+    invalid or expired.
+    """
+    return read_invite(token)[0]
 
 
 def send_invitation_email(request, membership):
@@ -472,7 +572,8 @@ def send_invitation_email(request, membership):
         raise InviteRecipientLimited(email)
     context = {
         "membership": membership,
-        "accept_url": invite_url(request, membership),
+        "accept_url": invite_url(request, membership, emailed=True),
+        "has_account": membership.user.is_active,
     }
     send_mail(
         subject="You have been invited to a family on Syncmily",
@@ -487,24 +588,81 @@ class InviteAlreadyUsed(Exception):
     """Someone confirmed this invite first."""
 
 
-def accept_invitation(membership, set_password=None):
-    """Activate the invited account.
+class InviteAddressUnproven(Exception):
+    """The account must confirm its email address before it can take this invite."""
 
-    The membership row is locked and checked again, so two posts of one link can't
-    both win (finding invite-accept-race). set_password (the accept form's save)
-    runs under the same lock. Raises InviteAlreadyUsed when the invite was taken.
+
+def accept_invitation(membership, set_password=None, *, user=None):
+    """Accept an invite: for `user`, who is signed in to the invited account, or else
+    by activating the placeholder account the invite made.
+
+    The account and membership rows are locked and checked again, so two posts of one
+    link can't both win (finding invite-accept-race). set_password (the accept form's
+    save) runs under the same lock. Raises InviteAlreadyUsed when the invite was
+    taken, cancelled or replaced, and InviteAddressUnproven when `user` never showed
+    that the invited address is theirs.
     """
+    proven = getattr(membership, "address_proven", False)
     with transaction.atomic():
-        locked = Membership.objects.select_for_update().get(pk=membership.pk)
-        if not locked.is_pending:
-            raise InviteAlreadyUsed(membership.pk)
-        if set_password is not None:
-            set_password()
-        membership.user.is_active = True
-        membership.user.save(update_fields=["is_active"])
+        account = (
+            get_user_model()
+            .objects.select_for_update()
+            .filter(pk=membership.user_id)
+            .first()
+        )
+        locked = _lock_pending(membership)
+        if user is not None:
+            if user.pk != account.pk or not account.is_active:
+                raise InviteAlreadyUsed(membership.pk)
+            if not account.email or not (proven or email_verified(account)):
+                raise InviteAddressUnproven(membership.pk)
+            if proven:
+                # The emailed link proves the address, like a confirmation link.
+                EmailAddress.objects.filter(
+                    user=account, verified_at__isnull=True
+                ).update(email=account.email, verified_at=timezone.now(), sent_at=None)
+        else:
+            if set_password is not None:
+                # Another family's invite may have activated the same account.
+                if not is_unused_placeholder(account):
+                    raise InviteAlreadyUsed(membership.pk)
+                set_password()
+                if account.email and not proven:
+                    # An admin can copy this link, so it doesn't show who reads the
+                    # mailbox. Until that is confirmed, the account can't take
+                    # another family's invite to the same address.
+                    start_email_verification(account)
+            membership.user.is_active = True
+            membership.user.save(update_fields=["is_active"])
         locked.accepted_at = timezone.now()
         locked.save(update_fields=["accepted_at"])
         membership.accepted_at = locked.accepted_at
+
+
+def _lock_pending(membership):
+    """The membership row, locked, if this invite can still be answered."""
+    locked = (
+        Membership.objects.select_for_update()
+        .filter(
+            pk=membership.pk,
+            user_id=membership.user_id,
+            accepted_at__isnull=True,
+            invite_nonce=membership.invite_nonce,
+        )
+        .first()
+    )
+    if locked is None:
+        raise InviteAlreadyUsed(membership.pk)
+    return locked
+
+
+def decline_invitation(membership, *, user):
+    """Turn down an invite to an existing account. The admin can invite them again."""
+    with transaction.atomic():
+        locked = _lock_pending(membership)
+        if locked.user_id != user.pk:
+            raise InviteAlreadyUsed(membership.pk)
+        locked.delete()
 
 
 def _placeholder_can_go(user):
@@ -513,9 +671,7 @@ def _placeholder_can_go(user):
     from chat.models import ChatMessage
 
     return (
-        not user.is_active
-        and not user.has_usable_password()
-        and user.last_login is None
+        is_unused_placeholder(user)
         and not Membership.objects.filter(user=user).exists()
         and not Membership.objects.filter(invited_by=user).exists()
         and not Workspace.objects.filter(primary_admin=user).exists()
@@ -554,10 +710,20 @@ ACTIVE_WORKSPACE_SESSION_KEY = "active_workspace_id"
 
 
 def is_kid_account(user):
-    """True when the account holds any kid membership (blocks workspace creation)."""
+    """True when the person is a kid in every family they are in (blocks creating and
+    leaving families). Roles belong to a family, so someone who is a parent in one
+    stays an adult when another adds them as a kid. Pending invites don't count."""
     if not getattr(user, "is_authenticated", False):
         return False
-    return Membership.objects.filter(user=user, role=Membership.Role.KID).exists()
+    roles = set(
+        Membership.objects.filter(user=user, accepted_at__isnull=False).values_list(
+            "role", flat=True
+        )
+    )
+    return (
+        roles == {Membership.Role.KID}
+        and not Workspace.objects.filter(primary_admin=user).exists()
+    )
 
 
 def can_create_workspace(user):
@@ -614,6 +780,10 @@ def user_workspaces(user):
                 "role_label": role_label,
             }
         )
+    is_kid = all(entry["role"] == Membership.Role.KID for entry in entries)
+    for entry in entries:
+        # The same rule as can_leave_workspace, without a query per family.
+        entry["can_leave"] = not entry["is_primary_admin"] and not is_kid
     return entries
 
 
@@ -676,37 +846,32 @@ def get_family_context(user, workspace_id=None):
             if workspace is not None:
                 return _context_for_workspace(user, workspace)
 
+    # No family chosen yet: the one they have been in longest, so joining another
+    # family never changes where someone lands after signing in.
     membership = (
         Membership.objects.select_related("workspace")
         .filter(user=user, accepted_at__isnull=False)
         .order_by("accepted_at", "pk")
         .first()
     )
-
-    if membership:
-        return {
-            "workspace": membership.workspace,
-            "role": (
-                Membership.Role.PARENT
-                if membership.workspace.primary_admin_id == user.pk
-                else membership.role
-            ),
-            "is_primary_admin": membership.workspace.primary_admin_id == user.pk,
-        }
-
-    workspace = (
+    owned = (
         Workspace.objects.filter(primary_admin=user)
         .order_by("created_at", "pk")
         .first()
     )
-
-    if workspace:
+    if membership and (owned is None or membership.accepted_at <= owned.created_at):
+        is_admin = membership.workspace.primary_admin_id == user.pk
         return {
-            "workspace": workspace,
+            "workspace": membership.workspace,
+            "role": Membership.Role.PARENT if is_admin else membership.role,
+            "is_primary_admin": is_admin,
+        }
+    if owned:
+        return {
+            "workspace": owned,
             "role": Membership.Role.PARENT,
             "is_primary_admin": True,
         }
-
     return None
 
 
@@ -754,14 +919,18 @@ def family_usernames(user):
     if user is None or user.pk is None:
         return []
     workspace_ids = set(
-        Membership.objects.filter(user=user).values_list("workspace_id", flat=True)
+        Membership.objects.filter(user=user, accepted_at__isnull=False).values_list(
+            "workspace_id", flat=True
+        )
     ) | set(Workspace.objects.filter(primary_admin=user).values_list("pk", flat=True))
     if not workspace_ids:
         return []
+    # Someone with their own account isn't in the family until they accept, so their
+    # username stays out of the "too close to" answer.
     names = set(
-        Membership.objects.filter(workspace_id__in=workspace_ids).values_list(
-            "user__username", flat=True
-        )
+        Membership.objects.filter(workspace_id__in=workspace_ids)
+        .exclude(accepted_at__isnull=True, user__is_active=True)
+        .values_list("user__username", flat=True)
     ) | set(
         Workspace.objects.filter(pk__in=workspace_ids).values_list(
             "primary_admin__username", flat=True
@@ -950,14 +1119,7 @@ def _holds_proven_address(user):
 
     An unverified sign-up and an unused invite placeholder do not: neither has shown
     it owns the address (spec 3.4, findings AUTH-05 and AUTH-07)."""
-    if not email_verified(user):
-        return False
-    is_placeholder = (
-        not user.is_active
-        and not user.has_usable_password()
-        and user.last_login is None
-    )
-    return not is_placeholder
+    return email_verified(user) and not is_unused_placeholder(user)
 
 
 def release_address(user):
@@ -1028,7 +1190,8 @@ def user_for_google_account(subject, email):
 
     The caller has checked that Google verified the address. That proof beats a
     sign-up that never confirmed the address and an unused invite: those accounts
-    lose the address and the Google account gets it (spec 3.4).
+    lose the address and the Google account gets it (spec 3.4), along with the
+    invites sent to that address. Their links keep working for the new account.
     """
     identity = (
         GoogleIdentity.objects.select_related("user").filter(subject=subject).first()
@@ -1053,6 +1216,12 @@ def user_for_google_account(subject, email):
         GoogleIdentity.objects.create(
             user=user, subject=subject, email=address, came_with_account=True
         )
+        Membership.objects.filter(user__in=holders, accepted_at__isnull=True).update(
+            user=user
+        )
+        for holder in holders:
+            if _placeholder_can_go(holder):
+                holder.delete()
     return user
 
 
@@ -1202,7 +1371,7 @@ def signup_notice(request, kind, email, subject_obj, username):
     if kind == "account":
         context["account_username"] = subject_obj.username
     elif kind == "invite":
-        context["accept_url"] = invite_url(request, subject_obj)
+        context["accept_url"] = invite_url(request, subject_obj, emailed=True)
     body = render_to_string("accounts/emails/signup_notice.txt", context)
     return EmailMessage(
         "About your Syncmily sign-up", body, settings.DEFAULT_FROM_EMAIL, [email]

@@ -1,4 +1,5 @@
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -6,6 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import Membership, Workspace
+from events.ai_suggestions import _validate_suggestion
 from events.models import Event
 
 
@@ -222,6 +224,144 @@ class AIEventSuggestionViewTests(TestCase):
         mock_ai.assert_called_once()
 
     @patch("events.views.generate_event_suggestion")
+    def test_missing_fields_are_listed_by_readable_name(self, mock_ai):
+        mock_ai.return_value = {
+            **self.suggestion,
+            "start_time": None,
+            "end_time": None,
+            "missing_fields": ["start_time", "end_time"],
+        }
+        self.client.force_login(self.caregiver)
+
+        response = self.generate()
+
+        self.assertContains(response, "<li>Start time</li>", html=True)
+        self.assertContains(response, "<li>End time</li>", html=True)
+        self.assertNotContains(response, "StartTime")
+        self.assertContains(response, "Review and edit the details below")
+
+    def _raw(self, **changes):
+        """What Groq answers, before validation."""
+        return {
+            "title": "Family dinner",
+            "date": "2026-11-20",
+            "start_time": "18:00",
+            "end_date": None,
+            "end_time": "20:00",
+            "location": "Olive Garden",
+            **changes,
+        }
+
+    @patch("events.views.generate_event_suggestion")
+    def test_malformed_time_keeps_the_rest_of_the_suggestion(self, mock_ai):
+        mock_ai.return_value = _validate_suggestion(self._raw(start_time="6 PM"))
+        self.client.force_login(self.caregiver)
+
+        response = self.generate()
+
+        self.assertTrue(response.context["ai_suggestion_generated"])
+        self.assertEqual(response.context["ai_form"].non_field_errors(), [])
+        form = response.context["form"]
+        self.assertEqual(form["title"].value(), "Family dinner")
+        self.assertEqual(form["date"].value(), "2026-11-20")
+        self.assertEqual(form["location"].value(), "Olive Garden")
+        self.assertFalse(form["start_time"].value())
+        self.assertContains(response, "<li>Start time</li>", html=True)
+        self.assertNotContains(response, "Invalid start_time")
+
+    @patch("events.views.generate_event_suggestion")
+    def test_compact_date_fills_the_date_input(self, mock_ai):
+        mock_ai.return_value = _validate_suggestion(self._raw(date="20261120"))
+        self.client.force_login(self.caregiver)
+
+        response = self.generate()
+
+        self.assertContains(response, 'value="2026-11-20"')
+        self.assertNotContains(response, 'value="20261120"')
+
+    @patch("events.views.generate_event_suggestion")
+    def test_all_missing_fields_get_readable_labels(self, mock_ai):
+        mock_ai.return_value = _validate_suggestion(
+            self._raw(title=None, date=None, start_time=None, end_time=None)
+        )
+        self.client.force_login(self.caregiver)
+
+        response = self.generate()
+
+        self.assertEqual(
+            response.context["ai_missing_labels"],
+            ["Title", "Date", "Start time", "End time"],
+        )
+        for label in ("Title", "Date", "Start time", "End time"):
+            self.assertContains(response, f"<li>{label}</li>", html=True)
+
+    @patch("events.views.generate_event_suggestion")
+    def test_complete_suggestion_shows_no_missing_list(self, mock_ai):
+        mock_ai.return_value = _validate_suggestion(self._raw())
+        self.client.force_login(self.caregiver)
+
+        response = self.generate()
+
+        self.assertEqual(response.context["ai_missing_labels"], [])
+        self.assertNotContains(response, "Required information is missing")
+
+    @patch("events.views.generate_event_suggestion")
+    def test_same_day_suggestion_leaves_end_day_unticked(self, mock_ai):
+        mock_ai.return_value = _validate_suggestion(self._raw())
+        self.client.force_login(self.caregiver)
+
+        response = self.generate()
+
+        self.assertFalse(response.context["form"]["end_date"].value())
+        self.assertNotContains(response, "data-toggle-end-date checked")
+
+    @patch("events.views.generate_event_suggestion")
+    def test_overnight_suggestion_saves_as_ending_the_next_day(self, mock_ai):
+        # The real validator turns "10pm to 2am" into an event that ends the next day.
+        mock_ai.return_value = _validate_suggestion(
+            {
+                "title": "Sleepover pickup",
+                "date": "2026-11-20",
+                "start_time": "22:00",
+                "end_date": None,
+                "end_time": "02:00",
+                "location": None,
+            }
+        )
+        self.client.force_login(self.caregiver)
+
+        response = self.generate()
+
+        form = response.context["form"]
+        self.assertEqual(form["end_date"].value(), "2026-11-21")
+        self.assertContains(response, "data-toggle-end-date checked", html=False)
+
+        saved = self.client.post(
+            self.url,
+            {
+                "action": "save",
+                "submission_token": form["submission_token"].value(),
+                "title": form["title"].value(),
+                "date": form["date"].value(),
+                "start_time": form["start_time"].value(),
+                "end_date": form["end_date"].value(),
+                "end_time": form["end_time"].value(),
+                "timezone": "America/New_York",
+                "transport_mode": Event.TransportMode.TRANSIT,
+            },
+        )
+
+        self.assertEqual(saved.status_code, 302)
+        event = Event.objects.get()
+        zone = ZoneInfo("America/New_York")
+        self.assertEqual(
+            event.starts_at.astimezone(zone).isoformat(), "2026-11-20T22:00:00-05:00"
+        )
+        self.assertEqual(
+            event.ends_at.astimezone(zone).isoformat(), "2026-11-21T02:00:00-05:00"
+        )
+
+    @patch("events.views.generate_event_suggestion")
     def test_missing_fields_are_shown_to_caregiver(
         self,
         mock_ai,
@@ -278,3 +418,65 @@ class AIEventSuggestionViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Choose a valid timezone.")
         mock_ai.assert_not_called()
+
+    def assertInOrder(self, response, *parts):
+        html = response.content.decode()
+        places = [html.find(part) for part in parts]
+        self.assertNotIn(-1, places, dict(zip(parts, places)))
+        self.assertEqual(places, sorted(places))
+
+    def test_ai_comes_first_then_the_other_two_ways(self):
+        self.client.force_login(self.caregiver)
+        for enabled in (True, False):
+            with patch("events.views.ai_enabled", return_value=enabled):
+                response = self.client.get(self.url)
+            self.assertInOrder(
+                response,
+                "Create an event with AI",
+                "or add an event yourself",
+                'data-event-tab="manual"',
+                'data-event-tab="scan"',
+                "What are we planning?",
+            )
+            # A fresh form opens at the top, on the AI section.
+            self.assertNotContains(response, "data-show-first")
+
+    def test_ai_wording_fits_any_kind_of_group(self):
+        self.client.force_login(self.caregiver)
+        with patch("events.views.ai_enabled", return_value=True):
+            response = self.client.get(self.url)
+        self.assertContains(response, "Describe your event in your own words")
+        self.assertNotContains(response, "family event")
+
+    @patch("events.views.generate_event_suggestion")
+    def test_suggestion_opens_at_the_filled_form(self, mock_ai):
+        mock_ai.return_value = {**self.suggestion, "missing_fields": ["end_time"]}
+        self.client.force_login(self.caregiver)
+        response = self.generate()
+        self.assertInOrder(
+            response,
+            "or add an event yourself",
+            "data-show-first",
+            "Suggestion ready",
+            "Required information is missing",
+            "What are we planning?",
+        )
+        # What they wrote stays, so they can change it and try again.
+        self.assertContains(response, self.description)
+
+    @patch("events.views.generate_event_suggestion")
+    def test_refused_description_stays_on_the_ai_section(self, mock_ai):
+        self.client.force_login(self.caregiver)
+        self.description = "Dinner"
+        response = self.generate()
+        self.assertInOrder(
+            response, "in a little more detail", "or add an event yourself"
+        )
+        self.assertNotContains(response, "data-show-first")
+        mock_ai.assert_not_called()
+
+    def test_review_and_errors_open_at_the_form(self):
+        self.client.force_login(self.caregiver)
+        for action in ("preview", "save"):
+            response = self.client.post(self.url, {"action": action, "title": ""})
+            self.assertContains(response, "data-show-first")

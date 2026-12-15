@@ -8,6 +8,10 @@
                 <div class="row"><div class="grow"><b>Your username</b><small translate="no">{{ membership.user.username }}</small></div></div>
                 <div class="row"><div class="grow"><b>Email</b><small translate="no">{{ membership.user.email }}</small></div></div>
             </div>
+            {% if google_sign_in %}
+                {% include 'accounts/_google_button.html' %}
+                <div class="or">or choose a password</div>
+            {% endif %}
             <form method="post" novalidate>
                 {% csrf_token %}
                 {% if form.non_field_errors %}<div class="form-error" role="alert">{{ form.non_field_errors }}</div>{% endif %}

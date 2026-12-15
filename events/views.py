@@ -12,7 +12,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.core.exceptions import BadRequest
 from django.db import DatabaseError, transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.db.models.functions import ExtractIsoWeekDay, TruncWeek
 from django.shortcuts import get_object_or_404, redirect, render
 from django.http import Http404, HttpResponse, HttpResponseBadRequest, JsonResponse
@@ -22,7 +22,7 @@ from django.utils.cache import patch_cache_control
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
 from accounts.models import MemberColor
-from accounts.services import sync_active_workspace
+from accounts.services import get_active_family_context, sync_active_workspace
 from syncmily.localtime import localtime_or_utc
 from syncmily.errors import json_endpoint, json_error
 from syncmily.limits import RATES, RENDER
@@ -38,6 +38,7 @@ from .access import (
 )
 from .ai_forms import AIEventSuggestionForm
 from .ai_suggestions import (
+    MISSING_FIELD_LABELS,
     EventSuggestionError,
     ai_enabled,
     generate_event_suggestion,
@@ -151,6 +152,7 @@ def create_event(request, workspace_id=None):
         if not request.user.is_authenticated:
             return redirect_to_login(request.get_full_path(), reverse("accounts:login"))
         workspace = caregiver_workspace_or_deny(request.user, workspace_id)
+        sync_active_workspace(request, workspace)
     can_save = workspace is not None
     action = (
         Params(request.POST).choice(
@@ -321,6 +323,9 @@ def create_event(request, workspace_id=None):
             # A posted request still shows the panel, so its answer has somewhere to go.
             "ai_enabled": ai_enabled() or action == "generate_suggestion",
             "ai_missing_fields": ai_missing_fields,
+            "ai_missing_labels": [
+                MISSING_FIELD_LABELS.get(field, field) for field in ai_missing_fields
+            ],
             "ai_suggestion_generated": ai_suggestion_generated,
             "event_details": event_details,
             "timezone_name": timezone_name,
@@ -583,6 +588,10 @@ def choose_workspace(request):
             query["time"] = form.cleaned_data["time"].strftime("%H:%M")
         create_url = reverse("events:workspace_create", args=[workspace.pk])
         return redirect(f"{create_url}?{urlencode(query)}")
+    if not form.is_bound:
+        # Start on the active family; the form only offers families they manage.
+        family = get_active_family_context(request)
+        form.initial["workspace"] = family["workspace"].pk if family else None
     return render(request, "events/choose_workspace.html", {"form": form})
 
 
@@ -613,6 +622,15 @@ def set_transport_mode(request, pk):
     )
 
 
+def _all_day_until(event, zone):
+    """The last day of an event that fills whole days in this zone, or None."""
+    starts_at = localtime_or_utc(event.starts_at, zone)
+    ends_at = localtime_or_utc(event.ends_at, zone)
+    if starts_at.time() != dt_time() or ends_at.time() != dt_time():
+        return None
+    return ends_at.date() - timedelta(days=1)
+
+
 @login_required(login_url="accounts:login")
 @require_http_methods(["GET", "POST"])
 def event_detail(request, pk):
@@ -626,6 +644,7 @@ def event_detail(request, pk):
         .prefetch_related("participants"),
         pk=pk,
     )
+    sync_active_workspace(request, event.workspace)
     list_url = (
         reverse("events:workspace_list", args=[event.workspace_id])
         if event.workspace_id
@@ -720,6 +739,10 @@ def event_detail(request, pk):
     )
     starts_input = _local_input(event.starts_at, ZoneInfo(event.timezone_name))
     ends_input = _local_input(event.ends_at, ZoneInfo(event.timezone_name))
+    # Every event stores a way of getting there. It only means something once the form
+    # asked for it, which needs a place; an imported event was never asked.
+    mode_chosen = event.has_directions and event.source == Event.Source.SYNCMILY
+    drives = event.transport_mode == Event.TransportMode.DRIVING or not mode_chosen
     if isinstance(time_conflict, dict):
         starts_input = time_conflict.get("starts_input", starts_input)
         ends_input = time_conflict.get("ends_input", ends_input)
@@ -743,6 +766,13 @@ def event_detail(request, pk):
             "time_conflict": bool(time_conflict),
             "starts_input": starts_input,
             "ends_input": ends_input,
+            "all_day_until": _all_day_until(event, ZoneInfo(timezone_name)),
+            "other_timezone": timezone_name != timezone.get_current_timezone_name(),
+            "is_today": local_day == timezone.localdate(),
+            "mode_chosen": mode_chosen,
+            "shows_drivers": event.requires_transport and drives,
+            "manages_drivers": driver_form is not None
+            and (drives or event.requires_transport or bool(driver_form.errors)),
             # The leave-by card only makes sense for an upcoming event with a map pin.
             "show_trip": event.has_valid_coordinates
             and event.transport_mode == Event.TransportMode.TRANSIT
@@ -767,6 +797,15 @@ def event_list(request, workspace_id=None):
     accessible_events = family_events(request.user)
     if workspace:
         accessible_events = accessible_events.filter(workspace=workspace)
+        workspaces = [workspace]
+    else:
+        # Families never mix on one page: the address without a family shows the
+        # active one, and the person's own plans from before they had a family.
+        family = get_active_family_context(request)
+        workspaces = [family["workspace"]] if family else []
+        accessible_events = accessible_events.filter(
+            Q(workspace__in=workspaces) | Q(workspace__isnull=True)
+        )
     form = EventScheduleForm(request.GET, auto_id="date_menu_%s")
     events = Event.objects.none()
     caregiver_workspaces = family_workspaces(request.user, caregivers_only=True)
@@ -776,12 +815,12 @@ def event_list(request, workspace_id=None):
         "workspace": workspace,
         "just_deleted_event": request.session.pop("just_deleted_event", None),
         # New sign-ups land here before they have a family; the page says what to do.
-        "has_family": bool(workspace) or family_workspaces(request.user).exists(),
+        "has_family": bool(workspaces),
         "timezone_name": timezone.get_current_timezone_name(),
         "can_create": (
-            caregiver_workspaces.filter(pk=workspace.pk).exists()
-            if workspace
-            else caregiver_workspaces.exists()
+            caregiver_workspaces.filter(
+                pk__in=[family.pk for family in workspaces]
+            ).exists()
         ),
         "workspace_url": (
             reverse("accounts:workspace_detail", args=[workspace.pk])
@@ -874,7 +913,6 @@ def event_list(request, workspace_id=None):
             weekends_toggle=context["can_create"],
         )
     if form.is_valid() and form.cleaned_data["view"] == "month":
-        workspaces = [workspace] if workspace else list(family_workspaces(request.user))
         # The grid draws three plans a day, so only the fetch needs a cap.
         shown = list(events.prefetch_related("participants")[: RENDER.plans_per_month])
         if len(shown) == RENDER.plans_per_month:
@@ -891,7 +929,7 @@ def event_list(request, workspace_id=None):
         context.update(
             _day_timeline_context(
                 request,
-                workspace,
+                workspaces,
                 events.prefetch_related("participants"),
                 period,
                 context["can_create"],
@@ -901,13 +939,12 @@ def event_list(request, workspace_id=None):
         Params(request.GET).page()
     )
     if not context.get("timeline"):
-        _add_people(page, workspace, request.user)
+        _add_people(page, workspaces)
     context["page"] = page
     return render(request, "events/event_list.html", context)
 
 
-def _day_timeline_context(request, workspace, events, period, can_create):
-    workspaces = [workspace] if workspace else list(family_workspaces(request.user))
+def _day_timeline_context(request, workspaces, events, period, can_create):
     members = family_members(workspaces)
     tz = ZoneInfo(period["timezone"])
     # A page draws at most 100 plans; the rest are counted ("+N more").
@@ -942,16 +979,15 @@ def _day_timeline_context(request, workspace, events, period, can_create):
     }
 
 
-def _add_people(page, workspace, user):
+def _add_people(page, workspaces):
     """Give each listed event its family members (hue, picked colour) so rows print in
     their colours.
     """
-    workspaces = [workspace] if workspace else list(family_workspaces(user))
     members = {member["user"].pk: member for member in family_members(workspaces)}
     for event in page:
         event.people = [
             members.get(participant.pk, {"user": participant})
-            for participant in event.participants.all()
+            for participant in participants_in_order(event)
         ]
 
 

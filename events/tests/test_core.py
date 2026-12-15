@@ -180,8 +180,6 @@ class WorkspaceEventTests(TestCase):
         response = self.client.get(reverse("events:detail", args=[event.pk]))
 
         self.assertEqual(response.status_code, 200)
-        self.assertNotContains(response, "Google Maps Directions")
-        self.assertNotContains(response, "Apple Maps Directions")
         self.assertNotContains(response, "https://www.google.com/maps/dir/")
         self.assertNotContains(response, "https://maps.apple.com/")
 
@@ -193,8 +191,8 @@ class WorkspaceEventTests(TestCase):
         response = self.client.get(reverse("events:detail", args=[event.pk]))
 
         self.assertContains(response, "Brooklyn Bridge Park")
-        self.assertContains(response, "Google Maps Directions")
-        self.assertContains(response, "Apple Maps Directions")
+        self.assertContains(response, "https://www.google.com/maps/dir/")
+        self.assertContains(response, "https://maps.apple.com/")
 
     def test_event_with_whitespace_location_has_no_directions(self):
         event = self.create_saved_event("Family dinner", self.workspace, self.admin)
@@ -204,8 +202,8 @@ class WorkspaceEventTests(TestCase):
         response = self.client.get(reverse("events:detail", args=[event.pk]))
 
         self.assertEqual(response.status_code, 200)
-        self.assertNotContains(response, "Google Maps Directions")
-        self.assertNotContains(response, "Apple Maps Directions")
+        self.assertNotContains(response, "https://www.google.com/maps/dir/")
+        self.assertNotContains(response, "https://maps.apple.com/")
 
     def test_event_with_cleared_location_and_stale_coordinates_has_no_directions(self):
         event = self.create_saved_event("Family dinner", self.workspace, self.admin)
@@ -217,8 +215,8 @@ class WorkspaceEventTests(TestCase):
         response = self.client.get(reverse("events:detail", args=[event.pk]))
 
         self.assertEqual(response.status_code, 200)
-        self.assertNotContains(response, "Google Maps Directions")
-        self.assertNotContains(response, "Apple Maps Directions")
+        self.assertNotContains(response, "https://www.google.com/maps/dir/")
+        self.assertNotContains(response, "https://maps.apple.com/")
 
     def test_event_with_partial_coordinates_falls_back_to_address(self):
         event = self.create_saved_event("Library visit", self.workspace, self.admin)

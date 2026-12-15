@@ -206,6 +206,7 @@ def checklist_detail(request, checklist_id):
         request.user,
         checklist_id,
     )
+    sync_active_workspace(request, checklist.workspace)
 
     if checklist.event_id and not _visible_event_ids(request.user, [checklist]):
         checklist.event = None

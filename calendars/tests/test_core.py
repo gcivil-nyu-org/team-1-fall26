@@ -385,6 +385,14 @@ class GoogleConnectionViewTests(TestCase):
         )
         exchange_code.assert_not_called()
 
+    def test_a_connection_google_never_returned_from_gets_advice(self):
+        advice = "Didn’t finish connecting?"
+        self.assertNotContains(self.client.get(self.workspace_url), advice)
+        self.start_connection()
+        self.assertContains(self.client.get(self.workspace_url), advice)
+        self.callback({"state": "state-123", "error": "access_denied"})
+        self.assertNotContains(self.client.get(self.workspace_url), advice)
+
     def test_failures_are_explained_and_nothing_is_saved(self):
         cases = {
             "declined": (
@@ -607,7 +615,7 @@ class GoogleHelperTests(TestCase):
             "prompt=select_account+consent",
             "code_challenge_method=S256",
             f"state={state}",
-            "calendar.readonly",
+            "calendar.events.readonly",
         ):
             self.assertIn(part, url)
         self.assertNotIn("client-secret", url)

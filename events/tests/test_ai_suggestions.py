@@ -59,15 +59,136 @@ class AIEventValidationTests(SimpleTestCase):
         result = _validate_suggestion(self.valid_data)
         self.assertIn("end_time", result["missing_fields"])
 
-    def test_invalid_date_is_rejected(self):
+    def test_invalid_date_is_dropped_and_the_rest_kept(self):
         self.valid_data["date"] = "2026-99-99"
-        with self.assertRaises(EventSuggestionError):
-            _validate_suggestion(self.valid_data)
+        result = _validate_suggestion(self.valid_data)
+        self.assertIsNone(result["date"])
+        self.assertEqual(result["missing_fields"], ["date"])
+        self.assertEqual(result["title"], "Family dinner")
+        self.assertEqual(result["location"], "Olive Garden")
 
-    def test_invalid_time_is_rejected(self):
-        self.valid_data["start_time"] = "29:99"
-        with self.assertRaises(EventSuggestionError):
-            _validate_suggestion(self.valid_data)
+    def test_invalid_time_is_dropped_and_the_rest_kept(self):
+        for bad in ("29:99", "3:00 PM", "tomorrow"):
+            with self.subTest(bad=bad):
+                result = _validate_suggestion({**self.valid_data, "start_time": bad})
+                self.assertIsNone(result["start_time"])
+                self.assertEqual(result["missing_fields"], ["start_time"])
+                self.assertEqual(result["date"], "2026-11-20")
+                self.assertEqual(result["end_time"], "20:00")
+
+    def test_invalid_end_date_is_dropped(self):
+        result = _validate_suggestion({**self.valid_data, "end_date": "soon"})
+        self.assertIsNone(result["end_date"])
+        self.assertEqual(result["missing_fields"], [])
+
+    def test_compact_iso_dates_are_written_as_yyyy_mm_dd(self):
+        # Python accepts these, but a date input would show them as empty.
+        for raw in ("20261120", "2026-W47-5"):
+            with self.subTest(raw=raw):
+                result = _validate_suggestion({**self.valid_data, "date": raw})
+                self.assertEqual(result["date"], "2026-11-20")
+
+    def test_end_time_before_start_time_ends_the_next_day(self):
+        result = _validate_suggestion(
+            {**self.valid_data, "start_time": "22:00", "end_time": "02:00"}
+        )
+        self.assertEqual(result["date"], "2026-11-20")
+        self.assertEqual(result["end_date"], "2026-11-21")
+
+    def test_end_time_before_start_time_keeps_an_explicit_end_date(self):
+        result = _validate_suggestion(
+            {
+                **self.valid_data,
+                "start_time": "22:00",
+                "end_date": "2026-11-23",
+                "end_time": "02:00",
+            }
+        )
+        self.assertEqual(result["end_date"], "2026-11-23")
+
+    def test_end_at_midnight_ends_the_next_day(self):
+        result = _validate_suggestion(
+            {**self.valid_data, "start_time": "22:00", "end_time": "00:00"}
+        )
+        self.assertEqual(result["end_date"], "2026-11-21")
+
+    def test_seconds_are_compared_after_normalizing(self):
+        result = _validate_suggestion(
+            {**self.valid_data, "start_time": "22:00:00", "end_time": "02:30:00"}
+        )
+        self.assertEqual(result["start_time"], "22:00")
+        self.assertEqual(result["end_time"], "02:30")
+        self.assertEqual(result["end_date"], "2026-11-21")
+
+    def test_equal_start_and_end_times_get_no_end_date(self):
+        result = _validate_suggestion(
+            {**self.valid_data, "start_time": "18:00", "end_time": "18:00"}
+        )
+        self.assertIsNone(result["end_date"])
+
+    def test_overnight_crosses_month_and_year_end(self):
+        for start_day, next_day in (
+            ("2026-11-30", "2026-12-01"),
+            ("2026-12-31", "2027-01-01"),
+        ):
+            with self.subTest(start_day=start_day):
+                result = _validate_suggestion(
+                    {
+                        **self.valid_data,
+                        "date": start_day,
+                        "start_time": "23:00",
+                        "end_time": "01:00",
+                    }
+                )
+                self.assertEqual(result["end_date"], next_day)
+
+    def test_bad_end_date_before_start_falls_back_to_next_day(self):
+        # The end date can't be right, but the times still say "overnight".
+        result = _validate_suggestion(
+            {
+                **self.valid_data,
+                "start_time": "22:00",
+                "end_date": "2026-11-19",
+                "end_time": "02:00",
+            }
+        )
+        self.assertEqual(result["end_date"], "2026-11-21")
+
+    def test_no_end_day_guess_when_a_time_was_dropped(self):
+        result = _validate_suggestion(
+            {**self.valid_data, "start_time": "bad", "end_time": "02:00"}
+        )
+        self.assertIsNone(result["end_date"])
+        self.assertEqual(result["missing_fields"], ["start_time"])
+
+    def test_every_required_field_has_a_readable_label(self):
+        from events.ai_suggestions import MISSING_FIELD_LABELS
+
+        result = _validate_suggestion(dict.fromkeys(self.valid_data))
+        self.assertEqual(
+            [MISSING_FIELD_LABELS[field] for field in result["missing_fields"]],
+            ["Title", "Date", "Start time", "End time"],
+        )
+
+    def test_end_date_before_start_date_is_dropped(self):
+        result = _validate_suggestion({**self.valid_data, "end_date": "2026-11-19"})
+        self.assertIsNone(result["end_date"])
+
+    def test_same_day_event_gets_no_end_date(self):
+        result = _validate_suggestion(self.valid_data)
+        self.assertIsNone(result["end_date"])
+
+    def test_no_end_day_guess_without_a_start_date(self):
+        result = _validate_suggestion(
+            {
+                **self.valid_data,
+                "date": None,
+                "start_time": "22:00",
+                "end_time": "02:00",
+            }
+        )
+        self.assertIsNone(result["end_date"])
+        self.assertEqual(result["missing_fields"], ["date"])
 
     def test_unknown_fields_are_rejected(self):
         self.valid_data["extra"] = "unexpected"
@@ -120,6 +241,100 @@ class AIEventServiceTests(SimpleTestCase):
         self.assertEqual(result["date"], "2026-11-20")
         self.assertEqual(result["missing_fields"], [])
         mock_post.assert_called_once()
+
+    @patch.dict("os.environ", {"GROQ_API_KEY": "test-key"})
+    @patch("events.ai_suggestions.requests.post")
+    def test_prompt_names_the_weekday_of_each_coming_date(self, mock_post):
+        # Live bug (Dec 12 2026, a Saturday): "next Tuesday" came back as Sat Dec 19.
+        mock_post.side_effect = requests.Timeout("stop after the request is built")
+        with self.assertRaises(EventSuggestionError):
+            generate_event_suggestion(
+                "Leo soccer practice next Tuesday at 4:30 PM.",
+                timezone_name="America/New_York",
+                reference_datetime=datetime(2026, 12, 12, 23, 0, tzinfo=timezone.utc),
+            )
+        prompt = mock_post.call_args.kwargs["json"]["input"]
+        self.assertIn("2026-12-12T18:00:00-05:00 (Saturday)", prompt)
+        self.assertIn(
+            "Next 14 days: Sun 2026-12-13, Mon 2026-12-14, Tue 2026-12-15", prompt
+        )
+        self.assertIn("Sat 2026-12-26\n", prompt)
+
+    def _groq_answer(self, mock_post, data):
+        import json
+
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {
+            "status": "completed",
+            "output": [
+                {
+                    "type": "message",
+                    "content": [{"type": "output_text", "text": json.dumps(data)}],
+                }
+            ],
+        }
+        mock_post.return_value = response
+
+    def _suggest(self, description="Family dinner on November 20 from 6 to 8 PM."):
+        return generate_event_suggestion(
+            description,
+            timezone_name="America/New_York",
+            reference_datetime=datetime(2026, 11, 11, 12, 0, tzinfo=timezone.utc),
+        )
+
+    @patch.dict("os.environ", {"GROQ_API_KEY": "test-key"})
+    @patch("events.ai_suggestions.requests.post")
+    def test_malformed_time_from_groq_still_returns_a_suggestion(self, mock_post):
+        self._groq_answer(mock_post, {**self.valid_data, "start_time": "6 PM"})
+
+        result = self._suggest()
+
+        self.assertIsNone(result["start_time"])
+        self.assertEqual(result["missing_fields"], ["start_time"])
+        self.assertEqual(result["title"], "Family dinner")
+        self.assertEqual(result["date"], "2026-11-20")
+        self.assertEqual(result["location"], "Olive Garden")
+
+    @patch.dict("os.environ", {"GROQ_API_KEY": "test-key"})
+    @patch("events.ai_suggestions.requests.post")
+    def test_compact_date_from_groq_is_normalized(self, mock_post):
+        self._groq_answer(mock_post, {**self.valid_data, "date": "20261120"})
+
+        self.assertEqual(self._suggest()["date"], "2026-11-20")
+
+    @patch.dict("os.environ", {"GROQ_API_KEY": "test-key"})
+    @patch("events.ai_suggestions.requests.post")
+    def test_overnight_answer_from_groq_ends_the_next_day(self, mock_post):
+        self._groq_answer(
+            mock_post,
+            {**self.valid_data, "start_time": "22:00", "end_time": "02:00"},
+        )
+
+        result = self._suggest("Sleepover on November 20 from 10pm to 2am.")
+
+        self.assertEqual(result["end_date"], "2026-11-21")
+        self.assertEqual(result["missing_fields"], [])
+
+    @patch.dict("os.environ", {"GROQ_API_KEY": "test-key"})
+    @patch("events.ai_suggestions.requests.post")
+    def test_every_field_malformed_still_returns_all_missing(self, mock_post):
+        self._groq_answer(
+            mock_post,
+            {
+                **self.valid_data,
+                "date": "next week",
+                "start_time": "evening",
+                "end_time": "late",
+                "end_date": "later",
+            },
+        )
+
+        result = self._suggest()
+
+        self.assertEqual(result["missing_fields"], ["date", "start_time", "end_time"])
+        self.assertIsNone(result["end_date"])
+        self.assertEqual(result["title"], "Family dinner")
 
     def test_missing_api_key(self):
         with patch.dict("os.environ", {"GROQ_API_KEY": ""}):
@@ -212,7 +427,7 @@ class AIEventServiceTests(SimpleTestCase):
 
     def test_validate_and_generate_input_error_handling(self):
         with self.assertRaises(EventSuggestionError):
-            _validate_suggestion({**self.valid_data, "start_time": "99:99"})
+            _validate_suggestion({**self.valid_data, "start_time": 1800})
         with self.assertRaises(EventSuggestionError):
             _validate_suggestion({**self.valid_data, "title": "A" * 201})
         with self.assertRaises(EventSuggestionError):

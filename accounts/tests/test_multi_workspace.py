@@ -334,7 +334,7 @@ class MultiWorkspaceTests(TestCase):
             Workspace.objects.filter(pk=ws_b.pk, primary_admin=self.parent_a).exists()
         )
 
-    def test_missing_location_shows_helpful_message_and_edit_link(self):
+    def test_missing_location_is_left_out_and_edit_can_add_it(self):
         start = timezone.now() + timedelta(days=1)
         event = Event.objects.create(
             workspace=self.ws_a,
@@ -346,12 +346,9 @@ class MultiWorkspaceTests(TestCase):
         self.client.force_login(self.admin_a)
         res = self.client.get(reverse("events:detail", args=[event.pk]))
         self.assertEqual(res.status_code, 200)
-        self.assertContains(
-            res, "No location set. Add a location to enable map directions."
-        )
+        self.assertNotContains(res, "Where: ")
         self.assertContains(res, reverse("events:edit", args=[event.pk]))
-        self.assertNotContains(res, "Google Maps Directions")
-        self.assertNotContains(res, "Apple Maps Directions")
+        self.assertNotContains(res, "Directions")
 
     def test_change_time_warns_on_insufficient_travel_time(self):
         start = timezone.now() + timedelta(days=3)

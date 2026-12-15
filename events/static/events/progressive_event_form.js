@@ -206,7 +206,13 @@
         }
 
         if (rideCheckbox) {
-            rideCheckbox.addEventListener("change", updateDriversVisibility);
+            rideCheckbox.addEventListener("change", () => {
+                // A ride needs a driver, so it goes by car. The choice stays editable.
+                if (rideCheckbox.checked && transportSelect) {
+                    transportSelect.value = "driving";
+                }
+                updateDriversVisibility();
+            });
         }
 
         // Step 3: Compact Family Members Selection Logic
@@ -575,7 +581,7 @@
             if (participantsEl) {
                 const names = selectedParticipantNames();
                 participantsEl.textContent =
-                    names.length > 0 ? names.join(", ") : "Whole family";
+                    names.length > 0 ? names.join(", ") : "All members";
             }
 
             if (whereEl) {
