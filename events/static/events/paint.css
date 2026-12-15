@@ -614,6 +614,7 @@ body.paint .btn-small:hover { background: var(--raised); color: var(--ink); }
 /* Sign-in layout pages */
 .paint .auth-note { margin: -8px 0 24px; color: var(--muted); }
 .invite-facts { margin: -8px 0 16px; }
+.invite-decline { margin-top: 10px; }
 .auth-body .form-error { margin-bottom: 16px; }
 .auth-body h1:first-child { margin-top: 40px; }
 

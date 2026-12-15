@@ -11,14 +11,14 @@ from chat.models import ChatMessage
 from checklists.models import Checklist
 from events.models import Event
 
-from ..forms import InviteMemberForm, SignUpForm
+from ..forms import InviteMemberForm
 from ..models import Membership, Workspace
 from ..services import accept_invitation, invite_member, make_invite_token
 
 
 class RemoveMemberTests(TestCase):
-    """The primary admin can take someone out of the family, and their email is free
-    again.
+    """The primary admin can take someone out of the family. The person keeps their
+    account; only a placeholder nobody used goes.
     """
 
     def setUp(self):
@@ -72,7 +72,7 @@ class RemoveMemberTests(TestCase):
             "accounts:manage_members", kwargs={"workspace_id": self.workspace.id}
         )
 
-    def test_removing_a_kid_who_made_plans_and_chatted_frees_their_email(self):
+    def test_removing_a_kid_who_made_plans_and_chatted_keeps_their_account(self):
         kid = self.joined_kid()
         start = timezone.now() + timedelta(days=1)
         event = Event.objects.create(
@@ -93,9 +93,9 @@ class RemoveMemberTests(TestCase):
         response = self.client.post(self.remove_url(kid), follow=True)
 
         self.assertContains(response, "is no longer in Reyes family")
-        self.assertFalse(
-            get_user_model().objects.filter(email__iexact="kid@example.com").exists()
-        )
+        kid.user.refresh_from_db()
+        self.assertTrue(kid.user.is_active)
+        self.assertEqual(kid.user.email, "kid@example.com")
         self.assertFalse(Membership.objects.filter(pk=kid.pk).exists())
         event.refresh_from_db()
         checklist.refresh_from_db()
@@ -103,21 +103,13 @@ class RemoveMemberTests(TestCase):
         self.assertEqual(checklist.created_by, self.admin)
         self.assertFalse(ChatMessage.objects.filter(content="Hi").exists())
 
-        signup = SignUpForm(
-            data={
-                "username": "mateo",
-                "email": "KID@example.com",
-                "password1": "AnotherPass123!",
-                "password2": "AnotherPass123!",
-            }
-        )
-        self.assertTrue(signup.is_valid(), signup.errors)
+        # The same account can be invited back.
         invite = InviteMemberForm(
             data={"email": "kid@example.com", "role": "kid"}, workspace=self.workspace
         )
         self.assertTrue(invite.is_valid(), invite.errors)
 
-    def test_removed_member_is_signed_out_and_their_invite_link_stops_working(self):
+    def test_removed_member_loses_the_family_and_their_invite_link_stops_working(self):
         kid = self.joined_kid()
         token = make_invite_token(kid)
         kid_client = self.client_class()
@@ -126,8 +118,11 @@ class RemoveMemberTests(TestCase):
         self.client.post(self.remove_url(kid))
 
         response = kid_client.get(reverse("accounts:dashboard"))
-        self.assertEqual(response.status_code, 302)
-        self.assertIn(reverse("accounts:login"), response["Location"])
+        self.assertRedirects(response, reverse("accounts:create_workspace"))
+        chat = kid_client.get(
+            reverse("chat:workspace_chat", args=[self.workspace.pk]),
+        )
+        self.assertEqual(chat.status_code, 404)
         response = kid_client.get(
             reverse("accounts:accept_invite", kwargs={"token": token})
         )

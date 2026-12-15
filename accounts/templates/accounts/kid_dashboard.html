@@ -4,6 +4,7 @@
 {% block content %}
 {% timezone timezone_name %}
     {% include 'events/_flashes.html' %}
+    {% include 'accounts/_pending_invites.html' %}
     <div class="kid"{% if me_row %} data-hue="{{ me_row.hue }}"{% if me_row.custom_color %} style="--hue: {{ me_row.custom_color }}"{% endif %}{% endif %}>
         <section class="kid-hero" aria-labelledby="kid-hello">
             <div>

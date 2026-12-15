@@ -66,28 +66,36 @@ from .forms import (
 )
 from .models import BriefingSeen, GoogleIdentity, Membership, Workspace
 from .services import (
-    INVITES_RECIPIENT_MESSAGE,
-    UNVERIFIED_INVITER_MESSAGE,
-    USERNAME_TAKEN_MESSAGE,
+    ACTIVE_WORKSPACE_SESSION_KEY,
     GoogleAccountTaken,
     GoogleEmailInUse,
     GoogleLinkRevoked,
+    INVITES_RECIPIENT_MESSAGE,
+    InviteAddressUnproven,
     InviteAlreadyUsed,
     InviteRecipientLimited,
+    InviteRefused,
+    UNVERIFIED_INVITER_MESSAGE,
+    USERNAME_TAKEN_MESSAGE,
     accept_invitation,
     can_create_workspace,
     confirm_email,
     connect_google_account,
     create_invite,
+    decline_invitation,
     email_row_for_token,
     email_verified,
     get_active_family_context,
-    get_membership_from_token,
     invite_refusal,
     invite_url,
     is_kid_account,
+    is_unused_placeholder,
+    leave_workspace as leave_family,
     password_changed,
     password_reset_completed,
+    pending_invitations,
+    pending_members,
+    read_invite,
     reissue_invite,
     remove_member as remove_member_from,
     rename_user,
@@ -110,6 +118,9 @@ logger = logging.getLogger(__name__)
 # lockout backend, which only guards password guesses.
 DIRECT_LOGIN_BACKEND = "django.contrib.auth.backends.ModelBackend"
 GOOGLE_LOGIN_SESSION_KEY = "google_login_oauth"
+# The invite link someone opened before signing in, so signing in leads back to it. It
+# stays in the session: a ?next= would put the token in the access log.
+INVITE_SESSION_KEY = "invite_token"
 # How far the week view pages back or forward (about five years either way).
 WEEK_RANGE_DAYS = 5 * 366
 
@@ -210,7 +221,7 @@ def create_workspace(request):
     return render(
         request,
         "accounts/create_workspace.html",
-        {"form": form},
+        {"form": form, "invitations": pending_invitations(request.user)},
     )
 
 
@@ -236,6 +247,13 @@ _WORKSPACE_SCOPED_PATTERNS = (
 )
 
 
+# Pages about one plan, one checklist or one family that have no twin in another family.
+_ONE_FAMILY_PAGE = re.compile(
+    r"^/(?:events/[0-9]+|checklists/(?!workspaces?/)[^/]+"
+    r"|(?:accounts|events|checklists)/workspaces?/[^/]+|chat/[^/]+)/"
+)
+
+
 def _redirect_for_switched_workspace(request, workspace, next_url):
     if next_url:
         parsed = urlsplit(next_url)
@@ -254,6 +272,9 @@ def _redirect_for_switched_workspace(request, workspace, next_url):
                     return reverse("accounts:dashboard")
                 target = reverse(view_name, args=[workspace.pk])
                 return f"{target}?{parsed.query}" if parsed.query else target
+        # Going back there would open the family the person just switched away from.
+        if _ONE_FAMILY_PAGE.match(parsed.path):
+            return reverse("accounts:dashboard")
         return next_url
     return reverse("accounts:dashboard")
 
@@ -313,11 +334,7 @@ def workspace_detail(request, workspace_id):
             "google_unfinished": GOOGLE_CALENDAR_SESSION_KEY in request.session,
             "import_limit": limits.QUOTAS.google_events_per_connection,
             "family": family,
-            "pending": (
-                workspace.memberships.filter(accepted_at__isnull=True).select_related(
-                    "user"
-                )
-            ),
+            "pending": pending_members(workspace),
             "invite_form": InviteMemberForm(workspace=workspace),
             "color_members": editable_members(request.user, workspace, family),
         },
@@ -345,6 +362,7 @@ def dashboard(request):
 
     context = {
         **family,
+        "invitations": pending_invitations(request.user),
         "members": members,
         "upcoming_events": upcoming_events,
         "can_create_events": (
@@ -584,6 +602,8 @@ def manage_members(request, workspace_id):
                 )
             except QuotaExceeded as error:
                 form.add_error(None, error.message)
+            except InviteRefused as error:
+                form.add_error("email", str(error))
             except DatabaseError:
                 form.add_error(
                     None,
@@ -603,9 +623,9 @@ def manage_members(request, workspace_id):
             user_id=workspace.primary_admin_id
         ).select_related("user")
     )
-    for member in members:
-        if member.is_pending:
-            member.invite_url = invite_url(request, member)
+    pending = pending_members(workspace)
+    for member in pending:
+        member.invite_url = invite_url(request, member)
 
     family = family_members([workspace])
     membership_ids = {member.user_id: member.pk for member in members}
@@ -620,7 +640,7 @@ def manage_members(request, workspace_id):
             "form": form,
             "members": members,
             "family": family,
-            "pending": [member for member in members if member.is_pending],
+            "pending": pending,
         },
     )
 
@@ -630,17 +650,17 @@ def report_invite(request, membership):
     Email the invite when the member has an address, and tell the admin what
     actually happened. The link stays on the members page either way.
     """
-    username = membership.user.username
     if not membership.user.email:
         messages.success(
             request,
-            f"{username} is ready. Copy their invite link below and send it to them.",
+            f"{membership.user.username} is ready. Copy their invite link below and"
+            " send it to them.",
         )
         return
     try:
         send_invitation_email(request, membership)
     except InviteRecipientLimited:
-        messages.warning(request, INVITES_RECIPIENT_MESSAGE.format(username=username))
+        messages.warning(request, INVITES_RECIPIENT_MESSAGE)
     except (OSError, BadHeaderError, ValueError) as error:
         logger.warning(
             "Invitation email delivery failed: %s (SMTP status %s).",
@@ -650,12 +670,12 @@ def report_invite(request, membership):
         messages.warning(
             request,
             f"The email to {membership.user.email} didn't go through. "
-            f"Copy {username}'s invite link below and send it yourself.",
+            "Copy the invite link below and send it yourself.",
         )
     else:
         messages.success(
             request,
-            f"Invite emailed to {membership.user.email}. Their username is {username}.",
+            f"Invite emailed to {membership.user.email}. They join once they accept.",
         )
 
 
@@ -687,7 +707,7 @@ def resend_invite(request, workspace_id, membership_id):
 @require_POST
 @rate_limit("remove_member")
 def remove_member(request, workspace_id, membership_id):
-    """Take someone out of the family so their email can be used again."""
+    """Take someone out of the family, or cancel their invite."""
     workspace = get_object_or_404(Workspace, id=workspace_id)
     if workspace.primary_admin_id != request.user.pk:
         raise PermissionDenied("Only the primary admin can manage members.")
@@ -706,29 +726,64 @@ def remove_member(request, workspace_id, membership_id):
             messages.success(
                 request,
                 f"{name} is no longer in {workspace.name}. "
-                "Their email can be used for a new invite or account.",
+                "You can invite them again at any time.",
             )
     return redirect("accounts:manage_members", workspace_id=workspace.id)
 
 
+@login_required
+@require_POST
+@rate_limit("remove_member")
+def leave_workspace(request, workspace_id):
+    """Leave one family. The account and every other family stay as they are."""
+    workspace = get_object_or_404(family_workspaces(request.user), id=workspace_id)
+    try:
+        left = leave_family(workspace=workspace, user=request.user)
+    except PermissionError as error:
+        raise PermissionDenied(str(error)) from error
+    if left:
+        if request.session.get(ACTIVE_WORKSPACE_SESSION_KEY) == str(workspace.pk):
+            set_active_workspace(request, None)
+        seclog.event(
+            "workspace_left",
+            request=request,
+            outcome="left",
+            workspace_id=workspace.pk,
+        )
+        messages.success(
+            request,
+            f"You left {workspace.name}. Your account and your other families "
+            "haven't changed.",
+        )
+    return redirect("accounts:profile")
+
+
+def _invite_after_sign_in(request):
+    """The invite someone opened before signing in, once; "" when there is none."""
+    token = request.session.pop(INVITE_SESSION_KEY, None)
+    return reverse("accounts:accept_invite", args=[token]) if token else ""
+
+
+@never_cache
 @require_http_methods(["GET", "POST"])
 @rate_limit("accept_invite")
 def accept_invite(request, token):
     """
-    Confirm an emailed invitation. Confirming happens on POST so that
-    email link scanners cannot activate accounts by opening the link.
+    Answer an invitation. Accepting happens on POST so that email link scanners
+    cannot activate accounts by opening the link.
+
+    An address that already has an account joins with it, signed in. Any other
+    address chooses a password for the account the invite made.
     """
-    if request.user.is_authenticated:
-        return render(request, "accounts/invite_signed_in.html", status=409)
-
-    membership = get_membership_from_token(token)
-
+    membership, expired = read_invite(token)
     if membership is None:
         return render(
-            request,
-            "accounts/invite_invalid.html",
-            status=400,
+            request, "accounts/invite_invalid.html", {"expired": expired}, status=400
         )
+    if request.user.is_authenticated:
+        if membership.user_id != request.user.pk:
+            return render(request, "accounts/invite_signed_in.html", status=409)
+        return _answer_invite(request, membership)
 
     if not membership.is_pending:
         messages.info(
@@ -737,6 +792,18 @@ def accept_invite(request, token):
         )
         return redirect("accounts:login")
 
+    if membership.user.is_active:
+        request.session[INVITE_SESSION_KEY] = token
+        return render(
+            request, "accounts/invite_sign_in.html", {"membership": membership}
+        )
+    if not is_unused_placeholder(membership.user):
+        return render(request, "accounts/invite_invalid.html", status=400)
+
+    # Google can prove the address too: that moves the invite to the Google account.
+    google = google_sign_in_enabled() and bool(membership.user.email)
+    if google:
+        request.session[INVITE_SESSION_KEY] = token
     form = SetPasswordForm(membership.user, request.POST or None)
 
     if request.method == "POST" and form.is_valid():
@@ -745,14 +812,11 @@ def accept_invite(request, token):
         except InviteAlreadyUsed:
             # Someone used this link a moment ago (two posts at once).
             return render(request, "accounts/invite_invalid.html", status=409)
-        seclog.event(
-            "invite_accepted",
-            request=request,
-            user=membership.user,
-            outcome="accepted",
-            membership_id=membership.pk,
-            workspace_id=membership.workspace_id,
-        )
+        _log_invite(request, membership, "accepted")
+        request.session.pop(INVITE_SESSION_KEY, None)
+        if not email_verified(membership.user):
+            row = renew_email_verification(membership.user)
+            mail.send_after_commit(verification_message(request, row))
         login(request, membership.user, backend=DIRECT_LOGIN_BACKEND)
         messages.success(
             request,
@@ -764,8 +828,63 @@ def accept_invite(request, token):
     return render(
         request,
         "accounts/accept_invite.html",
-        {"membership": membership, "form": form},
+        {"membership": membership, "form": form, "google_sign_in": google},
     )
+
+
+def _log_invite(request, membership, outcome):
+    seclog.event(
+        f"invite_{outcome}",
+        request=request,
+        user=membership.user,
+        outcome=outcome,
+        membership_id=membership.pk,
+        workspace_id=membership.workspace_id,
+    )
+
+
+def _answer_invite(request, membership):
+    """The signed-in owner of the invited account joins the family or says no."""
+    workspace = membership.workspace
+    if not membership.is_pending:
+        set_active_workspace(request, workspace)
+        messages.info(request, f"You're already in {workspace.name}.")
+        return redirect("accounts:dashboard")
+
+    context = {
+        "membership": membership,
+        "needs_proof": not (membership.address_proven or email_verified(request.user)),
+    }
+    status = 200
+    if request.method == "POST":
+        action = Params(request.POST).choice(
+            "action", ("accept", "decline"), default="accept"
+        )
+        try:
+            if action == "decline":
+                decline_invitation(membership, user=request.user)
+            else:
+                accept_invitation(membership, user=request.user)
+        except InviteAlreadyUsed:
+            return render(request, "accounts/invite_invalid.html", status=409)
+        except InviteAddressUnproven:
+            context["needs_proof"], status = True, 403
+        else:
+            if action == "decline":
+                _log_invite(request, membership, "declined")
+                messages.info(
+                    request, f"You turned down the invite to {workspace.name}."
+                )
+            else:
+                _log_invite(request, membership, "accepted")
+                set_active_workspace(request, workspace)
+                messages.success(
+                    request,
+                    f"You're in {workspace.name}. Use the menu at the top to switch "
+                    "families.",
+                )
+            return redirect("accounts:dashboard")
+    return render(request, "accounts/invite_join.html", context, status=status)
 
 
 def google_sign_in_enabled():
@@ -908,6 +1027,9 @@ class SignInView(LoginView):
             **super().get_context_data(**kwargs),
             **google_sign_in_context(self.request),
         }
+
+    def get_default_redirect_url(self):
+        return _invite_after_sign_in(self.request) or super().get_default_redirect_url()
 
     def form_valid(self, form):
         user = form.get_user()
@@ -1134,11 +1256,14 @@ def google_login_callback(request):
         )
         return redirect("accounts:login")
 
+    after = _invite_after_sign_in(request)
     if two_step.is_enabled(user):
-        return two_step.begin(request, user, DIRECT_LOGIN_BACKEND)
+        return two_step.begin(request, user, DIRECT_LOGIN_BACKEND, after)
 
     is_new = not user.last_login
     login(request, user, backend=DIRECT_LOGIN_BACKEND)
+    if after:
+        return redirect(after)
     if is_new:
         messages.success(
             request,
@@ -1194,6 +1319,7 @@ def profile(request):
             "family": family,
             "workspaces": workspaces,
             "can_create_workspace": can_create_workspace(request.user),
+            "invitations": pending_invitations(request.user),
             "google_identity": identity if identity and identity.is_active else None,
             "google_revoked": bool(identity and not identity.is_active),
             "google_sign_in": google_sign_in_enabled(),

@@ -1,9 +1,10 @@
 {% autoescape off %}A parent invited you to join their family on Syncmily as a {{ membership.get_role_display|lower }}.
 
-Open this link to see who invited you and which family, then choose your password to accept. The link works for 7 days:
+{% if has_account %}This address already has a Syncmily account. Open this link and sign in to see who invited you, then accept or say no. Your other families stay as they are. The link works for 7 days:
+{{ accept_url }}{% else %}Open this link to see who invited you and which family, then choose your password to accept. The link works for 7 days:
 {{ accept_url }}
 
-Your username is {{ membership.user.username }}. You can change it after you sign in.
+Your username is {{ membership.user.username }}. You can change it after you sign in.{% endif %}
 
 If you weren't expecting this, you can ignore this email.
 
