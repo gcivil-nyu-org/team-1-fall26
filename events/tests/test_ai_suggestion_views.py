@@ -238,7 +238,7 @@ class AIEventSuggestionViewTests(TestCase):
         self.assertContains(response, "<li>Start time</li>", html=True)
         self.assertContains(response, "<li>End time</li>", html=True)
         self.assertNotContains(response, "StartTime")
-        self.assertContains(response, "Review and edit the details in the form above")
+        self.assertContains(response, "Review and edit the details below")
 
     def _raw(self, **changes):
         """What Groq answers, before validation."""
@@ -418,3 +418,65 @@ class AIEventSuggestionViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Choose a valid timezone.")
         mock_ai.assert_not_called()
+
+    def assertInOrder(self, response, *parts):
+        html = response.content.decode()
+        places = [html.find(part) for part in parts]
+        self.assertNotIn(-1, places, dict(zip(parts, places)))
+        self.assertEqual(places, sorted(places))
+
+    def test_ai_comes_first_then_the_other_two_ways(self):
+        self.client.force_login(self.caregiver)
+        for enabled in (True, False):
+            with patch("events.views.ai_enabled", return_value=enabled):
+                response = self.client.get(self.url)
+            self.assertInOrder(
+                response,
+                "Create an event with AI",
+                "or add an event yourself",
+                'data-event-tab="manual"',
+                'data-event-tab="scan"',
+                "What are we planning?",
+            )
+            # A fresh form opens at the top, on the AI section.
+            self.assertNotContains(response, "data-show-first")
+
+    def test_ai_wording_fits_any_kind_of_group(self):
+        self.client.force_login(self.caregiver)
+        with patch("events.views.ai_enabled", return_value=True):
+            response = self.client.get(self.url)
+        self.assertContains(response, "Describe your event in your own words")
+        self.assertNotContains(response, "family event")
+
+    @patch("events.views.generate_event_suggestion")
+    def test_suggestion_opens_at_the_filled_form(self, mock_ai):
+        mock_ai.return_value = {**self.suggestion, "missing_fields": ["end_time"]}
+        self.client.force_login(self.caregiver)
+        response = self.generate()
+        self.assertInOrder(
+            response,
+            "or add an event yourself",
+            "data-show-first",
+            "Suggestion ready",
+            "Required information is missing",
+            "What are we planning?",
+        )
+        # What they wrote stays, so they can change it and try again.
+        self.assertContains(response, self.description)
+
+    @patch("events.views.generate_event_suggestion")
+    def test_refused_description_stays_on_the_ai_section(self, mock_ai):
+        self.client.force_login(self.caregiver)
+        self.description = "Dinner"
+        response = self.generate()
+        self.assertInOrder(
+            response, "in a little more detail", "or add an event yourself"
+        )
+        self.assertNotContains(response, "data-show-first")
+        mock_ai.assert_not_called()
+
+    def test_review_and_errors_open_at_the_form(self):
+        self.client.force_login(self.caregiver)
+        for action in ("preview", "save"):
+            response = self.client.post(self.url, {"action": action, "title": ""})
+            self.assertContains(response, "data-show-first")

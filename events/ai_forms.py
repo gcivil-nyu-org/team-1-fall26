@@ -2,17 +2,17 @@ from django import forms
 
 
 class AIEventSuggestionForm(forms.Form):
-    """Accept a natural-language description of a family event."""
+    """Accept a natural-language description of an event."""
 
     description = forms.CharField(
-        label="Describe your event",
+        label="Describe your event in your own words",
         max_length=2000,
         widget=forms.Textarea(
             attrs={
                 "rows": 3,
                 "placeholder": (
-                    "e.g. Take Emma to the dentist next Friday "
-                    "at 3 PM at Brooklyn Dental Clinic"
+                    "e.g. Study group next Friday from 3 to 5 PM "
+                    "at Brooklyn Central Library"
                 ),
                 "autocomplete": "off",
             }
