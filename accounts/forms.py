@@ -28,10 +28,9 @@ from syncmily.text import clean_visible_text
 from . import mail
 from .models import Membership, Workspace
 from .services import (
-    ADDRESS_TAKEN_MESSAGE,
     email_ident,
     check_username,
-    email_is_held,
+    existing_member_refusal,
 )
 
 __all__ = ["RESERVED_USERNAME", "RESERVED_USERNAME_MESSAGE"]
@@ -113,19 +112,16 @@ class InviteMemberForm(forms.Form):
     def clean_email(self):
         email = self.cleaned_data["email"].strip().lower()
 
-        if (
-            email
-            and Membership.objects.filter(
-                workspace=self.workspace,
-                user__email__iexact=email,
-            ).exists()
-        ):
-            raise forms.ValidationError(
-                "Someone with this email is already in your workspace."
-            )
-        # One address, one account (spec 3.1, H-INVENTORY-08 and H-LOGIC-17).
-        if email and email_is_held(email):
-            raise forms.ValidationError(ADDRESS_TAKEN_MESSAGE)
+        # An address that already has an account is fine: the invite goes to that
+        # account (services.invite_member), never to a second one.
+        holder = (
+            get_user_model().objects.filter(email__iexact=email).first()
+            if email
+            else None
+        )
+        refusal = holder and existing_member_refusal(self.workspace, holder)
+        if refusal:
+            raise forms.ValidationError(refusal)
 
         return email
 

@@ -11,7 +11,7 @@
     <div class="split">
         <section class="panel narrow" aria-labelledby="invite-heading">
             <h2 id="invite-heading">Invite someone</h2>
-            <p class="span lede-s">We email them a link where they choose their own password.</p>
+            <p class="span lede-s">We email them a link to join. If they already use Syncmily, they join with the account they have.</p>
             {% include 'accounts/_invite_form.html' %}
         </section>
         <aside class="panel" aria-labelledby="family-heading">
@@ -19,13 +19,13 @@
             {% include 'accounts/_family_rows.html' with show_emails=True removable=True %}
             {% for member in pending %}
                 <div class="invite-link">
-                    <label for="invite-link-{{ member.pk }}">Invite link for <span translate="no">{{ member.user.username }}</span></label>
+                    <label for="invite-link-{{ member.pk }}">{% if member.expired %}Expired invite link{% else %}Invite link{% endif %} for <span translate="no">{{ member.label }}</span></label>
                     <input id="invite-link-{{ member.pk }}" type="text" value="{{ member.invite_url }}" readonly spellcheck="false">
                     <div class="actions start">
                         <button type="button" class="btn btn-quiet btn-small" data-copy="invite-link-{{ member.pk }}">Copy link</button>
                         <form method="post" action="{% url 'accounts:resend_invite' workspace.pk member.pk %}">{% csrf_token %}<button type="submit" class="btn btn-quiet btn-small">{% if member.user.email %}Resend email{% else %}New link{% endif %}</button></form>
                     </div>
-                    <small>Works for 7 days. A new email or link replaces this one.</small>
+                    <small>{% if member.expired %}This link no longer works. Send a new one.{% else %}Works for 7 days. A new email or link replaces this one.{% endif %}</small>
                 </div>
             {% endfor %}
         </aside>

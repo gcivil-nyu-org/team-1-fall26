@@ -10,7 +10,7 @@
     <fieldset class="choice">
         <legend>They join as</legend>
         {% for choice in form.role %}
-            <label>{{ choice.tag }}<span>{{ choice.choice_label }}<small>{% if choice.data.value == 'parent' %}Adds events and sees the family week. Username like Parent2.{% else %}Gets their own kid view. Username like Kid1.{% endif %}</small></span></label>
+            <label>{{ choice.tag }}<span>{{ choice.choice_label }}<small>{% if choice.data.value == 'parent' %}Adds events and sees the family week.{% else %}Gets their own kid view.{% endif %}</small></span></label>
         {% endfor %}
         {{ form.role.errors }}
     </fieldset>

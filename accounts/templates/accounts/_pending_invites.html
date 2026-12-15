@@ -1,0 +1,5 @@
+{% load paint %}
+{% comment %}Invites waiting for the signed-in person. Needs invitations.{% endcomment %}
+{% if invitations %}
+    <div class="flashes">{% for invite in invitations %}<p class="flash" role="status"><b translate="no">{{ invite.membership.workspace.name }}</b>: <span translate="no">{{ invite.membership.invited_by|person }}</span> invited you as a {{ invite.membership.get_role_display|lower }}. <a href="{% url 'accounts:accept_invite' invite.token %}">Answer the invite</a></p>{% endfor %}</div>
+{% endif %}

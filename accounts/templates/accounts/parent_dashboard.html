@@ -7,6 +7,7 @@
     {% if messages %}
         <div class="flashes">{% for message in messages %}<p class="flash flash-{{ message.tags }}" role="status">{{ message }}</p>{% endfor %}</div>
     {% endif %}
+    {% include 'accounts/_pending_invites.html' %}
     <div class="head">
         <h1>{{ workspace.name|possessive }} week</h1>
         <span class="span">{{ week_start|date:"D j M" }} to {{ week_last|date:"D j M" }}</span>
