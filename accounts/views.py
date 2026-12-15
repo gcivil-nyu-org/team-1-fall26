@@ -335,7 +335,6 @@ def workspace_detail(request, workspace_id):
             "import_limit": limits.QUOTAS.google_events_per_connection,
             "family": family,
             "pending": pending_members(workspace),
-            "invite_form": InviteMemberForm(workspace=workspace),
             "color_members": editable_members(request.user, workspace, family),
         },
     )

@@ -374,7 +374,22 @@ class DashboardTests(TestCase):
         response = self.client.get(self.dashboard_url)
 
         self.assertTemplateUsed(response, "accounts/parent_dashboard.html")
-        self.assertContains(response, "Add a family member")
+        self.assertContains(response, "data-open-my-day")
+        self.assertContains(response, 'class="period-nav"', count=1)
+        self.assertContains(response, 'class="view-menu"', count=1)
+        self.assertContains(response, "add-btn")
+
+    def test_calendar_leaves_adding_members_to_the_family_tab(self):
+        self.client.force_login(self.admin)
+        members_url = reverse("accounts:manage_members", args=[self.workspace.pk])
+
+        self.assertNotContains(self.client.get(self.dashboard_url), members_url)
+
+        family = self.client.get(
+            reverse("accounts:workspace_detail", args=[self.workspace.pk])
+        )
+        self.assertContains(family, f'href="{members_url}"', count=1)
+        self.assertContains(family, "Add member", count=1)
 
     def test_other_parent_sees_parent_dashboard_without_invite(self):
         self.client.force_login(self.member(Membership.Role.PARENT))
@@ -382,7 +397,9 @@ class DashboardTests(TestCase):
         response = self.client.get(self.dashboard_url)
 
         self.assertTemplateUsed(response, "accounts/parent_dashboard.html")
-        self.assertNotContains(response, "Add a family member")
+        self.assertNotContains(
+            response, reverse("accounts:manage_members", args=[self.workspace.pk])
+        )
 
     def test_kid_sees_kid_dashboard(self):
         self.client.force_login(self.member(Membership.Role.KID))

@@ -1,11 +1,11 @@
 {% extends 'events/_paint_page.html' %}
 {% load paint static %}
-{% block title %}Add a family member to {{ workspace.name }} | Syncmily{% endblock %}
+{% block title %}Add a member to {{ workspace.name }} | Syncmily{% endblock %}
 {% block content %}
     <p class="crumbs"><a href="{% url 'accounts:workspace_detail' workspace.pk %}">{{ workspace.name }}</a> / Members</p>
     {% include 'events/_flashes.html' %}
     <div class="head">
-        <h1>Add a family member</h1>
+        <h1>Add member</h1>
         <span class="span">Each person gets their own sign-in. Kids get their own view.</span>
     </div>
     <div class="split">
