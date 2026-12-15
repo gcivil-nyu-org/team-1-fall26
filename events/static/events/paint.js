@@ -154,6 +154,8 @@
             if (!focus) focus = body.querySelector("[data-autofocus]") || title;
             focus.focus({ preventScroll: true });
             if (status) status.textContent = title.textContent + " is open.";
+            var toast = body.querySelector(".toast");
+            if (status && toast) status.textContent = toast.textContent + " " + status.textContent;
         }
 
         function load(url, options) {
@@ -229,6 +231,12 @@
         });
 
         sheet.querySelector("[data-close]").addEventListener("click", closeSheet);
+        // On its own page "Done" is a link back to the day; here it closes the sheet.
+        body.addEventListener("click", function (event) {
+            if (!event.target.closest("[data-sheet-done]")) return;
+            event.preventDefault();
+            closeSheet();
+        });
         sheet.addEventListener("cancel", function (event) {
             if (!saving && !dirty) return;
             event.preventDefault();
@@ -248,6 +256,34 @@
             if (returnFocus && returnFocus.isConnected) returnFocus.focus();
         });
     });
+
+    // ---- The event page's small menus (Directions, More). The sheet swaps its content, so these
+    // listen on the document. Escape closes the menu first, and only then the sheet. ----
+    function closeEventMenus(except) {
+        var closed = null;
+        document.querySelectorAll("[data-event-pop][open]").forEach(function (menu) {
+            if (menu === except) return;
+            menu.open = false;
+            closed = menu;
+        });
+        return closed;
+    }
+    document.addEventListener("click", function (event) {
+        var menu = event.target.closest && event.target.closest("[data-event-pop]");
+        // Picking something closes its own menu too.
+        closeEventMenus(menu && !event.target.closest("a") ? menu : null);
+    });
+    document.addEventListener("focusin", function (event) {
+        closeEventMenus(event.target.closest("[data-event-pop]"));
+    });
+    document.addEventListener("keydown", function (event) {
+        if (event.key !== "Escape") return;
+        var menu = closeEventMenus(null);
+        if (!menu) return;
+        event.preventDefault();
+        event.stopPropagation();
+        menu.querySelector("summary").focus();
+    }, true);
 
     // ---- The kid's "Your day" pop-up: opens by itself on the first visit of the day and from the
     // "Your day" button. Closing it in any way (Got it, the X, Escape) tells the server once, so it

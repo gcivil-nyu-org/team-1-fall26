@@ -10,7 +10,7 @@ body.paint { margin: 0; min-height: 100vh; background: var(--counter); color: va
 .paint { overflow-wrap: break-word; }
 .pill, .card-link b, .card-link small, .kid-plan b, .kid-hero h1, .kid-hero p,
 .kid-week .chip span, .family-dots li span, .head h1, .allday-chip b, .lane-name,
-.msg b, .bubble, .when-line { overflow-wrap: anywhere; min-width: 0; }
+.msg b, .bubble { overflow-wrap: anywhere; min-width: 0; }
 .pill, .family-dots li span, .kid-week .chip span { max-width: 100%; }
 /* Pills that hold typed text (an event title, a name) must wrap; .pill is nowrap below,
    which would otherwise defeat overflow-wrap and push the page sideways. */
@@ -431,23 +431,64 @@ dialog.sheet[open], dialog.confirm[open] { animation: rise .22s cubic-bezier(.16
   .head-tools .seg { flex: 1 1 100%; }
   .head-tools .seg a { flex: 1; text-align: center; }
   .facts .row { flex-wrap: wrap; }
-  .map-actions { width: 100%; justify-content: flex-start; }
 }
 
 /* ===== Event: details and the add-event form ===== */
-.paint .when-line { margin: 4px 0 16px; }
-.event-card .pills { margin-bottom: 8px; }
 .facts .row { min-height: 52px; }
 .facts .row:first-child { border-top: 0; }
-.map-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; }
-.map-link { flex: none; padding: 6px 0; font-weight: 500; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
-.map-link:hover { text-decoration-thickness: 2px; }
-.tz-note { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
-.tz-note > summary { cursor: pointer; padding: 6px 0; }
-.tz-note > summary:hover { color: var(--ink); }
-.tz-form { display: grid; gap: 8px; margin-top: 8px; color: var(--ink); }
+/* The event preview: a title, a few facts with icons, and everything else folded away. */
+.event-card { max-width: 560px; }
+.event-facts { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; }
+.event-card .event-facts { margin-top: 16px; }
+.event-facts > li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: start; gap: 0 14px; }
+.fact-icon { width: 20px; height: 20px; margin-top: 1px; color: var(--muted); }
+.fact { min-width: 0; overflow-wrap: anywhere; }
+.fact b { display: block; font-size: 15px; line-height: 22px; font-weight: 500; }
+.fact small { display: block; color: var(--muted); font-size: 13px; line-height: 20px; }
+.fact.pills { gap: 6px; }
+.event-facts .event-pop { margin: -7px 0; }
+.paint .event-pop > summary { min-height: 36px; border-color: var(--control); font-weight: 600; user-select: none; }
+.event-pop > summary:hover { background: var(--raised); }
+.paint .event-facts .event-pop > summary { padding: 0 12px; font-size: 13px; }
+.event-pop .view-pop { min-width: 180px; }
+.event-pop .is-danger { color: var(--danger); }
+.event-pop-up .view-pop { top: auto; right: auto; bottom: calc(100% + 6px); left: 0; min-width: 230px; }
+.event-more { margin-top: 12px; }
+.event-facts + .event-more { margin-top: 20px; }
+.event-more + .event-more { margin-top: 0; }
+.event-more > summary { display: flex; align-items: center; gap: 8px; min-height: 40px; color: var(--muted); font-size: 13px; font-weight: 500; cursor: pointer; list-style: none; user-select: none; }
+.event-more > summary::-webkit-details-marker { display: none; }
+.event-more > summary::after { content: ""; width: 6px; height: 6px; margin: -3px 5px 0 auto; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.event-more[open] > summary::after { margin-top: 3px; transform: rotate(-135deg); }
+.event-more > summary:hover, .event-more[open] > summary { color: var(--ink); }
+.event-count { padding: 0 7px; border-radius: 999px; background: var(--raised); font-size: 12px; line-height: 20px; }
+.event-more .row { border-top: 0; min-height: 44px; padding: 6px 0; }
+.event-more .driver-form { margin: 12px 0 0; }
+.event-more .driver-form h2 { font-size: 14px; }
+.event-more .driver-form .field { margin: 0; }
+.event-more .field-requires_transport label { display: flex; align-items: center; }
+.event-extra { display: grid; gap: 10px; margin: 4px 0 0; font-size: 13px; }
+.event-extra dt { color: var(--muted); }
+.event-extra dd { margin: 0; overflow-wrap: anywhere; }
+.tz-form { margin: 16px 0 8px; }
+.tz-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.paint .tz-pick select { flex: 1 1 220px; width: auto; min-width: 0; }
+.event-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.event-actions > :first-child { margin-right: auto; }
+/* In the sheet the title bar is the event's heading. */
+.sheet:has(.event-card) .dlg-head { border-bottom-color: transparent; padding-top: 12px; }
+.sheet:has(.event-card) .dlg-head h2 { font-size: 22px; line-height: 28px; }
+.sheet:has(.event-card) .dlg-body { padding-top: 8px; }
+.sheet .event-card .event-facts { margin-top: 0; }
+@media (max-width: 900px) { .paint .event-pop > summary { min-height: 44px; } .event-facts .event-pop { margin: -11px 0; } .event-more > summary { min-height: 44px; } }
+/* A short confirmation that leaves by itself. */
+.flashes:not(:has(.flash)) { margin: 0; }
+.toast { position: fixed; z-index: 70; bottom: 24px; left: 50%; width: max-content; max-width: calc(100vw - 32px); padding: 10px 16px; border-radius: 999px; background: var(--ink); color: var(--card); font-size: 14px; font-weight: 500; box-shadow: 0 12px 32px rgb(0 0 0 / .2); transform: translateX(-50%); pointer-events: none; animation: toast 5s ease forwards; }
+@keyframes toast { 0% { opacity: 0; } 5%, 92% { opacity: 1; visibility: visible; } 100% { opacity: 0; visibility: hidden; } }
+@media (max-width: 560px) {
+  .toast { top: 12px; bottom: auto; }
+}
 .paint .tz-form label { margin: 0; }
-.event-card .actions { margin-top: 16px; }
 
 .event-form { display: block; max-width: 580px; margin: 0; }
 .sheet .event-form { margin-inline: auto; }
@@ -507,10 +548,6 @@ dialog.sheet[open], dialog.confirm[open] { animation: rise .22s cubic-bezier(.16
 .dlg-head h2:focus, .paint h1[tabindex="-1"]:focus { outline: none; }
 .form-error .errorlist.nonfield { margin: 4px 0 0; padding: 0; background: none; font-size: 14px; }
 .form-error p + p { margin-top: 4px; }
-.tz-note > summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; }
-.tz-note > summary::-webkit-details-marker { display: none; }
-.tz-note > summary::after { content: ""; width: 5px; height: 5px; margin-top: -3px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
-.tz-note[open] > summary::after { margin-top: 2px; transform: rotate(-135deg); }
 
 /* ===== Family, members, new family ===== */
 .you { color: var(--muted); font-weight: 400; }
@@ -660,8 +697,7 @@ body.paint .family-dots .dot { width: 56px; height: 56px; font-size: 22px; }
 @media (max-width: 900px) {
   body.paint .auth .btn { min-height: 44px; height: auto; }
   .auth-form .mark { min-height: 44px; }
-  .tz-note > summary, .when-edit > summary, .check-inline { min-height: 44px; }
-  .when-edit > summary { align-content: center; }
+  .check-inline { min-height: 44px; }
   .paint .rail .row { min-height: 48px; }
 }
 
@@ -814,10 +850,6 @@ body.paint .my-day-actions .btn { min-height: 56px; padding: 0 32px; font-size: 
 }
 
 /* Click the time on an event page to change it */
-.when-edit > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; cursor: pointer; list-style: none; }
-.when-edit > summary::-webkit-details-marker { display: none; }
-.when-edit-hint { font-size: 12px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; color: var(--ink); }
-.when-edit[open] .when-edit-hint { display: none; }
 .when-form { display: grid; grid-template-columns: auto minmax(0, 260px); align-items: center; gap: 8px 12px; margin: 10px 0 4px; padding: 12px; border-radius: var(--radius); background: var(--raised); }
 .when-form .when-tz { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 12px; }
 .when-form .btn { grid-column: 1 / -1; justify-self: start; }
@@ -1015,7 +1047,7 @@ body.paint .time-entry-half button[aria-checked="true"], .time-entry-half button
 .view-pop .tick { display: grid; place-items: center; width: 16px; height: 16px; }
 .view-pop .tick svg { width: 16px; height: 16px; }
 /* Phones: the menu spans the period bar, so it never runs off a screen edge. */
-@media (max-width: 560px) { .period-nav { position: relative; } .view-menu { position: static; } .view-pop { left: 0; right: 0; } }
+@media (max-width: 560px) { .period-nav { position: relative; } .view-menu:not(.event-pop) { position: static; } .view-menu:not(.event-pop) .view-pop { left: 0; right: 0; } }
 @media (prefers-reduced-motion: reduce) { .view-menu summary svg { transition: none; } }
 
 /* Month grid */

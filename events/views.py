@@ -617,6 +617,15 @@ def set_transport_mode(request, pk):
     )
 
 
+def _all_day_until(event, zone):
+    """The last day of an event that fills whole days in this zone, or None."""
+    starts_at = localtime_or_utc(event.starts_at, zone)
+    ends_at = localtime_or_utc(event.ends_at, zone)
+    if starts_at.time() != dt_time() or ends_at.time() != dt_time():
+        return None
+    return ends_at.date() - timedelta(days=1)
+
+
 @login_required(login_url="accounts:login")
 @require_http_methods(["GET", "POST"])
 def event_detail(request, pk):
@@ -724,6 +733,10 @@ def event_detail(request, pk):
     )
     starts_input = _local_input(event.starts_at, ZoneInfo(event.timezone_name))
     ends_input = _local_input(event.ends_at, ZoneInfo(event.timezone_name))
+    # Every event stores a way of getting there. It only means something once the form
+    # asked for it, which needs a place; an imported event was never asked.
+    mode_chosen = event.has_directions and event.source == Event.Source.SYNCMILY
+    drives = event.transport_mode == Event.TransportMode.DRIVING or not mode_chosen
     if isinstance(time_conflict, dict):
         starts_input = time_conflict.get("starts_input", starts_input)
         ends_input = time_conflict.get("ends_input", ends_input)
@@ -747,6 +760,13 @@ def event_detail(request, pk):
             "time_conflict": bool(time_conflict),
             "starts_input": starts_input,
             "ends_input": ends_input,
+            "all_day_until": _all_day_until(event, ZoneInfo(timezone_name)),
+            "other_timezone": timezone_name != timezone.get_current_timezone_name(),
+            "is_today": local_day == timezone.localdate(),
+            "mode_chosen": mode_chosen,
+            "shows_drivers": event.requires_transport and drives,
+            "manages_drivers": driver_form is not None
+            and (drives or event.requires_transport or bool(driver_form.errors)),
             # The leave-by card only makes sense for an upcoming event with a map pin.
             "show_trip": event.has_valid_coordinates
             and event.transport_mode == Event.TransportMode.TRANSIT

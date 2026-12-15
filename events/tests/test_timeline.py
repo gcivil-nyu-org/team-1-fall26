@@ -180,7 +180,7 @@ class DayTimelineTests(TestCase):
         family_lane = response.context["timeline"]["lanes"][-1]
         self.assertIsNone(family_lane["user"])
         self.assertEqual(family_lane["items"][0]["event"].title, "Picnic")
-        self.assertContains(response, "Whole family")
+        self.assertContains(response, "All members")
 
     def test_google_events_go_in_the_connected_account_lane(self):
         connection = CalendarConnection.objects.create(

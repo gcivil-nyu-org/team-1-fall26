@@ -77,7 +77,7 @@ def scheduling_conflict_message(
         for member in participants
         if not conflict_participant_ids or member.pk in conflict_participant_ids
     ]
-    member_names = ", ".join(conflicting_members) or "the whole family"
+    member_names = ", ".join(conflicting_members) or "everyone"
     verb = "have" if len(conflicting_members) > 1 else "has"
     return (
         f"Scheduling conflict: {member_names} already {verb} "
