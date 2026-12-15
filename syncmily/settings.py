@@ -254,6 +254,8 @@ EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "true").lower() == "true"
 EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
 EMAIL_TIMEOUT = 10
+# The contact address on the public about and privacy pages. Empty shows none.
+SUPPORT_EMAIL = os.environ.get("DJANGO_SUPPORT_EMAIL", "")
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # The default cache holds chat counters, upstream-down flags and cached trips. It is

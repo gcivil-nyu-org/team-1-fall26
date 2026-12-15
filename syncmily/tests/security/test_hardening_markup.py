@@ -1041,6 +1041,9 @@ class ContentSecurityPolicy(TestCase):
             "www.w3.org",
             "github.com",
             "maps.apple.com",
+            # Links on the privacy page.
+            "developers.google.com",
+            "myaccount.google.com",
         }
         loaded = hosts - navigation_only
         missing = {h for h in loaded if h not in PROPOSED_CSP}
@@ -1157,12 +1160,12 @@ class OutboundText(HardBase):
         self.assertEqual(invisible, [])
 
     def test_cov_google_calendar_is_read_only(self):
-        """There is no Google write-back: the scope is calendar.readonly and no code calls
+        """There is no Google write-back: the scope is calendar.events.readonly and no code calls
         events().insert/patch/update/delete, so user text never goes into Google Calendar
         (issue #11 is not implemented in this commit)."""
         from calendars import google
 
-        self.assertTrue(google.CALENDAR_SCOPE.endswith("calendar.readonly"))
+        self.assertTrue(google.CALENDAR_SCOPE.endswith("calendar.events.readonly"))
         source = "\n".join(p.read_text() for p in (REPO / "calendars").glob("*.py"))
         self.assertIsNone(
             re.search(

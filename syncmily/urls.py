@@ -8,6 +8,9 @@ from syncmily import views
 urlpatterns = [
     # The bare domain opens the dashboard (signed-out visitors land on the login page).
     path("", RedirectView.as_view(pattern_name="accounts:dashboard"), name="home"),
+    # Public pages Google's OAuth consent screen links to (docs/google-oauth.md).
+    path("about/", views.about, name="about"),
+    path("privacy/", views.privacy, name="privacy"),
     path(settings.ADMIN_PATH, admin.site.urls),
     path("events/", include("events.urls")),
     path("chat/", include("chat.urls")),

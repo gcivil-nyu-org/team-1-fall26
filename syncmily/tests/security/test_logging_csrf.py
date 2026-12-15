@@ -1061,6 +1061,8 @@ def route_table(w):
     r = reverse
     return {
         "home": ("/", {}),
+        "about": (r("about"), {}),
+        "privacy": (r("privacy"), {}),
         # events
         "events:list": (r("events:list"), {}),
         "events:choose_workspace": (

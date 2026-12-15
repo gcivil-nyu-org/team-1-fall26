@@ -10,7 +10,9 @@ from google_auth_oauthlib.flow import Flow
 # Accept the token and check the granted scopes ourselves instead of failing.
 os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")
 
-CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.readonly"
+# The import only lists events, so ask for events alone, not calendar settings or
+# sharing. Google's verification asks for the narrowest scope that does the job.
+CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.events.readonly"
 SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email", CALENDAR_SCOPE]
 # google-auth waits 120 s for Google's signing certificates; nginx gives up at 60 s.
 google_transport._DEFAULT_TIMEOUT = 10
@@ -19,12 +21,8 @@ TOKEN_TIMEOUT = (3.05, 10)
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 
 
-# Sign in with Google only needs to know who the person is.
-LOGIN_SCOPES = [
-    "openid",
-    "https://www.googleapis.com/auth/userinfo.email",
-    "https://www.googleapis.com/auth/userinfo.profile",
-]
+# Sign in with Google only needs to know who the person is: an account ID and an email.
+LOGIN_SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email"]
 
 
 class Request(google_transport.Request):
@@ -94,7 +92,8 @@ def exchange_code(redirect_uri, code, code_verifier):
 def login_authorization_url(redirect_uri):
     """Return Google's sign-in URL, the state to check, and the PKCE code verifier."""
     flow = _flow(redirect_uri, scopes=LOGIN_SCOPES)
-    url, state = flow.authorization_url(prompt="select_account")
+    # Signing in happens once, so no offline access (the library's default).
+    url, state = flow.authorization_url(access_type="online", prompt="select_account")
     return url, state, flow.code_verifier
 
 

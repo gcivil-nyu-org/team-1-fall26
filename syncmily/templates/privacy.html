@@ -1,0 +1,57 @@
+{% extends 'events/_paint_page.html' %}
+{% comment %}Google checks this page against what the app does. Change it whenever the data
+Syncmily collects, shares or keeps changes (docs/google-oauth.md).{% endcomment %}
+{% block title %}Privacy | Syncmily{% endblock %}
+{% block content %}
+    <article class="panel prose">
+        <h1>Privacy policy</h1>
+        <p class="span">Last updated December 15, 2026</p>
+        <p>Syncmily is a shared family calendar at syncmily.app. This page says what it stores, why, who sees it and how to remove it.</p>
+
+        <h2>What Syncmily stores</h2>
+        <ul>
+            <li><b>Your account:</b> username, email address, and a one-way hash of your password if you set one.</li>
+            <li><b>What your family adds:</b> plans, places, drivers, checklists, chat messages, a home address if a parent saves one, and who is in the family.</li>
+            <li><b>Security records:</b> sign-in attempts and server logs, which include IP addresses.</li>
+        </ul>
+        <p>Cookies keep you signed in and protect forms. Syncmily has no ads and no advertising trackers.</p>
+
+        <h2 id="google">Google user data</h2>
+        <p>Syncmily gets data from Google only if you choose one of these:</p>
+        <ul>
+            <li><b>Continue with Google.</b> Syncmily receives your Google account ID and email address. It uses them to sign you in and to create your account.</li>
+            <li><b>Connect Google Calendar.</b> Syncmily reads events from your main calendar, from 30 days ago to 180 days ahead. It stores each event’s title, time, time zone, place, Google event ID and whether it is tentative, so it can show them in your family’s schedule and warn about overlaps. Access is read-only. Syncmily checks for changes every 15 minutes until you pause or disconnect it.</li>
+        </ul>
+        <p>The keys Google gives Syncmily to read your calendar are encrypted in the database. Data travels over HTTPS.</p>
+        <p>Syncmily doesn’t sell Google user data, use it for ads, or use it to decide credit or lending. Data from Google Workspace APIs is not used to develop, improve or train generalized or non-personalized AI or machine learning models.</p>
+        <p>Syncmily’s use and transfer of information received from Google APIs to any other app will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+
+        <h2>Who sees it</h2>
+        <p>Members of your family on Syncmily can see plans in the family schedule, including events imported from your Google Calendar. Don’t connect a calendar you want to keep private from them.</p>
+        <p>Syncmily uses these services to run:</p>
+        <ul>
+            <li><b>Amazon Web Services</b> hosts the site and the database.</li>
+            <li><b>An email provider</b> delivers invitations, confirmations and password resets.</li>
+            <li><b>Map and route services</b> (Google Maps Platform, Photon, Transitous, OSRM and Valhalla) receive the place you search for, or the start and end points of a trip.</li>
+            <li><b>Groq</b> receives the text you type when you ask for an AI event suggestion. Syncmily doesn’t send it your imported Google Calendar events.</li>
+            <li><b>Google Fonts</b> supplies the typeface, so your browser contacts Google when a page loads.</li>
+        </ul>
+
+        <h2>How long it is kept</h2>
+        <ul>
+            <li>Chat messages are deleted after 12 months, and sign-in attempt records after 30 days.</li>
+            <li>Imported Google Calendar events and the saved access are deleted from Syncmily when you disconnect the calendar.</li>
+            <li>Everything else stays until it is deleted by your family or the account is removed.</li>
+        </ul>
+
+        <h2>Your choices</h2>
+        <ul>
+            <li>Pause or disconnect Google Calendar on the family page.</li>
+            <li>Turn off Google sign-in in your profile, once you have set a password.</li>
+            <li>Remove Syncmily’s access at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</li>
+            <li>The parent who set up the family can remove a member. If that person is in no other family, this deletes their account, chat messages and imported events. Plans and checklists they made stay with the family.</li>
+            {% if support_email %}<li>To get a copy of your data or have your account deleted, write to <a href="mailto:{{ support_email }}">{{ support_email }}</a>.</li>{% endif %}
+        </ul>
+        <p class="note"><a href="{% url 'about' %}">About Syncmily</a></p>
+    </article>
+{% endblock %}

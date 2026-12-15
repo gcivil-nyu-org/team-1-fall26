@@ -205,6 +205,67 @@ class GoogleSignInTests(TestCase):
     def test_start_needs_post(self):
         self.assertEqual(self.client.get(self.start_url).status_code, 405)
 
+    def test_a_sign_in_google_never_returned_from_gets_advice(self):
+        """Google's "Access blocked" page never calls back; coming back by hand must
+        still say what to do."""
+        for name in ("accounts:login", "accounts:signup"):
+            with self.subTest(name=name):
+                self.assertNotContains(
+                    self.client.get(reverse(name)), "Didn’t get through with Google?"
+                )
+        self.start()
+        for name in ("accounts:login", "accounts:signup"):
+            with self.subTest(name=name):
+                page = self.client.get(reverse(name))
+                self.assertContains(page, "Didn’t get through with Google?")
+                self.assertIn("no-store", page["Cache-Control"])
+
+    def test_advice_goes_once_google_answers(self):
+        self.start()
+        self.client.get(self.callback_url, {"state": "state-123", "error": "x"})
+        self.assertNotContains(
+            self.client.get(reverse("accounts:login")),
+            "Didn’t get through with Google?",
+        )
+
+    def test_google_errors_say_what_to_do_next(self):
+        cases = (
+            ("access_denied", "Google sign-in was cancelled."),
+            ("server_error", "Google couldn’t sign you in."),
+            ("temporarily_unavailable", "Google couldn’t sign you in."),
+        )
+        for error, expected in cases:
+            with self.subTest(error=error):
+                self.start()
+                with patch("accounts.views.google.verify_login") as verify:
+                    page = self.client.get(
+                        self.callback_url,
+                        {"state": "state-123", "error": error},
+                        follow=True,
+                    )
+                verify.assert_not_called()
+                self.assertRedirects(page, reverse("accounts:login"))
+                self.assertContains(page, expected)
+                self.assertContains(page, "sign in with your username and password")
+                self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_an_error_with_the_wrong_state_is_not_trusted(self):
+        self.start()
+        page = self.client.get(
+            self.callback_url, {"state": "forged", "error": "server_error"}, follow=True
+        )
+        self.assertContains(page, "We couldn’t confirm that sign-in with Google.")
+
+    def test_a_malformed_error_is_refused(self):
+        self.start()
+        page = self.client.get(
+            self.callback_url,
+            {"state": "state-123", "error": "<script>alert(1)</script>"},
+            follow=True,
+        )
+        self.assertContains(page, "We couldn’t confirm that sign-in with Google.")
+        self.assertNotContains(page, "alert(1)")
+
     @override_settings(GOOGLE_CLIENT_ID="", GOOGLE_CLIENT_SECRET="")
     def test_button_hidden_and_start_refused_without_google_setup(self):
         response = self.client.post(self.start_url)
@@ -279,6 +340,22 @@ class ConnectGoogleTests(TestCase):
         self.sign_in_with_google()
         self.assertEqual(int(self.client.session["_auth_user_id"]), self.user.pk)
         self.assertEqual(get_user_model().objects.count(), 1)
+
+    def test_a_failed_connect_returns_to_the_profile(self):
+        with patch(
+            "accounts.views.google.login_authorization_url",
+            return_value=("https://accounts.google.com/", "state-123", "verifier"),
+        ):
+            self.client.post(reverse("accounts:google_connect"))
+        page = self.client.get(
+            self.callback_url,
+            {"state": "state-123", "error": "access_denied"},
+            follow=True,
+        )
+
+        self.assertRedirects(page, self.profile_url)
+        self.assertContains(page, "Your Syncmily account hasn’t changed.")
+        self.assertFalse(GoogleIdentity.objects.exists())
 
     def test_connecting_works_even_when_the_google_email_differs(self):
         self.connect(

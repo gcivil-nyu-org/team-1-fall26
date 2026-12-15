@@ -12,14 +12,17 @@ class GoogleOAuthTests(SimpleTestCase):
         url, state, verifier = google.authorization_url("https://example.test/cb")
         self.assertIn("accounts.google.com", url)
         self.assertIn("access_type=offline", url)
-        self.assertIn("calendar.readonly", url)
+        self.assertIn("calendar.events.readonly", url)
         self.assertTrue(state)
         self.assertTrue(verifier)
 
     def test_login_url_skips_calendar_scope(self):
         url, state, verifier = google.login_authorization_url("https://example.test/cb")
         self.assertNotIn("calendar", url)
-        self.assertIn("userinfo.profile", url)
+        self.assertIn("userinfo.email", url)
+        # Only what sign-in uses: no name or photo, no lasting access.
+        self.assertNotIn("userinfo.profile", url)
+        self.assertIn("access_type=online", url)
         self.assertTrue(state and verifier)
 
     @mock.patch(

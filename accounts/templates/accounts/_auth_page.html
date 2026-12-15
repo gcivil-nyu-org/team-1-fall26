@@ -11,6 +11,7 @@
         <a class="mark" href="{% url 'accounts:login' %}" translate="no">{% include 'events/_logo.html' %}Syncmily</a>
         <div class="auth-body">
             {% block auth_body %}{% endblock %}
+            <p class="auth-foot"><a href="{% url 'about' %}">About Syncmily</a> · <a href="{% url 'privacy' %}">Privacy</a></p>
         </div>
     </section>
     <div class="auth-deck" aria-hidden="true">

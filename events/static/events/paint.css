@@ -1070,3 +1070,8 @@ body.paint .time-entry-half button[aria-checked="true"], .time-entry-half button
   .plan .overlap-note { display: none; }
 }
 .colhead small.has-drives { color: var(--ink); font-weight: 600; }
+
+/* Public text pages: about and privacy. */
+.prose { display: grid; gap: 12px; max-width: 720px; margin: 0 auto; padding: 32px; }
+.prose h2 { margin-top: 12px; }
+.prose ul { display: grid; gap: 8px; margin: 0; padding-left: 20px; }
