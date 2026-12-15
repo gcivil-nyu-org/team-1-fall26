@@ -38,6 +38,7 @@ from .access import (
 )
 from .ai_forms import AIEventSuggestionForm
 from .ai_suggestions import (
+    MISSING_FIELD_LABELS,
     EventSuggestionError,
     ai_enabled,
     generate_event_suggestion,
@@ -321,6 +322,9 @@ def create_event(request, workspace_id=None):
             # A posted request still shows the panel, so its answer has somewhere to go.
             "ai_enabled": ai_enabled() or action == "generate_suggestion",
             "ai_missing_fields": ai_missing_fields,
+            "ai_missing_labels": [
+                MISSING_FIELD_LABELS.get(field, field) for field in ai_missing_fields
+            ],
             "ai_suggestion_generated": ai_suggestion_generated,
             "event_details": event_details,
             "timezone_name": timezone_name,
