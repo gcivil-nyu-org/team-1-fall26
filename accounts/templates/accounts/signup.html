@@ -6,6 +6,7 @@
             {% include 'events/_flashes.html' %}
             {% if google_sign_in %}
                 {% include 'accounts/_google_button.html' %}
+                {% if google_unfinished %}<p class="note" role="status"><b>Didn’t get through with Google?</b> If Google showed “Access blocked” or another error, create your account with a username and password below. You can connect Google later from your profile.</p>{% endif %}
                 <div class="or">or choose a username</div>
             {% endif %}
             <form method="post" novalidate>

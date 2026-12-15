@@ -43,8 +43,9 @@ logging → Environment properties**. Never commit their values.
 | `DJANGO_EMAIL_BACKEND` | Leave unset for SMTP. The deploy check fails on the console backend. |
 | `CSP_REPORT_ONLY` | Optional. `true` sends the Content-Security-Policy as report-only, for a trial deploy. Unset to enforce it. |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT` | The RDS database. Do not set `POSTGRES_SSLMODE`: the default `verify-full` checks the RDS certificate against `syncmily/certs/rds-global-bundle.pem`. |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | The Google OAuth client |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | The Google OAuth client. Setup, publishing and verification: [google-oauth.md](google-oauth.md). |
 | `GOOGLE_REDIRECT_URI` | `https://<site>/calendars/google/callback/`, also registered in Google Cloud |
+| `DJANGO_SUPPORT_EMAIL` | Contact address shown on `/about/` and `/privacy/`. Set it before asking Google to verify the app. |
 | `FIELD_ENCRYPTION_KEYS` | The production Fernet key. Losing it means everyone reconnects Google Calendar. |
 | `GROQ_API_KEY` | Optional server-side Groq API key for AI event suggestions (`check_ai` verifies it). |
 | `GROQ_EVENT_MODEL` | Optional Groq model override (defaults to `openai/gpt-oss-20b`). |
@@ -97,7 +98,7 @@ To pick up security fixes in dependencies, run the same command with
 ## Notes
 
 - Google only accepts `https://` redirect URIs outside localhost, so Google
-  Calendar sign-in needs HTTPS on the live site.
+  sign-in and Google Calendar need HTTPS on the live site.
 - The RDS security group must allow port 5432 from the EB instances' security
   group only. Don't make the database publicly accessible.
 

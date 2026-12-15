@@ -34,9 +34,11 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
 from django.utils.decorators import method_decorator
 from django.utils import timezone
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from calendars import google
+from calendars.views import SESSION_KEY as GOOGLE_CALENDAR_SESSION_KEY
 from calendars.models import CalendarConnection
 from events.access import family_events, family_workspaces
 from events.briefing import build_family_briefing, build_kid_briefing
@@ -307,6 +309,8 @@ def workspace_detail(request, workspace_id):
         {
             "workspace": workspace,
             "calendar_connection": calendar_connection,
+            # Started at Google and never came back (see google_sign_in_context).
+            "google_unfinished": GOOGLE_CALENDAR_SESSION_KEY in request.session,
             "import_limit": limits.QUOTAS.google_events_per_connection,
             "family": family,
             "pending": (
@@ -768,6 +772,20 @@ def google_sign_in_enabled():
     return bool(settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET)
 
 
+def google_sign_in_context(request):
+    """What the Google button needs on the sign-in and sign-up pages.
+
+    Google shows some errors ("Access blocked") on its own page and never sends the
+    visitor back, so no callback runs. A sign-in that was started and not finished is
+    the only sign of it: the page then says what to do instead."""
+    return {
+        "google_sign_in": google_sign_in_enabled(),
+        "google_unfinished": GOOGLE_LOGIN_SESSION_KEY in request.session,
+    }
+
+
+# Never cached, so coming back from Google's page shows the advice above.
+@never_cache
 @require_http_methods(["GET", "POST"])
 @rate_limit("signup")
 def signup(request):
@@ -792,7 +810,7 @@ def signup(request):
     return render(
         request,
         "accounts/signup.html",
-        {"form": form, "google_sign_in": google_sign_in_enabled()},
+        {"form": form, **google_sign_in_context(request)},
     )
 
 
@@ -888,7 +906,7 @@ class SignInView(LoginView):
     def get_context_data(self, **kwargs):
         return {
             **super().get_context_data(**kwargs),
-            "google_sign_in": google_sign_in_enabled(),
+            **google_sign_in_context(self.request),
         }
 
     def form_valid(self, form):
@@ -1009,6 +1027,27 @@ def google_disconnect(request):
 
 OAUTH_STATE = r"[A-Za-z0-9_-]{1,128}"
 OAUTH_CODE = r"[!-~]{1,512}"
+OAUTH_ERROR = r"[a-z_]{1,64}"
+GOOGLE_FALLBACK = (
+    " You can also sign in with your username and password. No password yet? Use"
+    " “Forgot your password?” to set one."
+)
+
+
+def _google_sign_in_failed(request, pending, reason):
+    """Say what went wrong at Google and what to do next, on the page the person
+    started from."""
+    seclog.event("google_sign_in_failed", request=request, outcome=reason)
+    connecting = pending.get("connect_user_id") is not None
+    if reason == "access_denied":
+        message = "Google sign-in was cancelled."
+    else:
+        message = "Google couldn’t sign you in. Please try again in a few minutes."
+    if connecting and request.user.pk == pending["connect_user_id"]:
+        messages.error(request, f"{message} Your Syncmily account hasn’t changed.")
+        return redirect("accounts:profile")
+    messages.error(request, message + GOOGLE_FALLBACK)
+    return redirect("accounts:login")
 
 
 @require_GET
@@ -1019,16 +1058,16 @@ def google_login_callback(request):
     try:
         state = params.token("state", OAUTH_STATE, 128)
         code = params.token("code", OAUTH_CODE, 512)
+        error = params.token("error", OAUTH_ERROR, 64)
     except BadRequest:
-        state = code = None
+        state = code = error = None
     if not pending or state is None or state != pending["state"]:
         messages.error(
             request, "We couldn’t confirm that sign-in with Google. Please try again."
         )
         return redirect("accounts:login")
-    if code is None:
-        messages.error(request, "Google sign-in was cancelled.")
-        return redirect("accounts:login")
+    if error or code is None:
+        return _google_sign_in_failed(request, pending, error or "access_denied")
 
     try:
         claims = google.verify_login(
@@ -1038,8 +1077,7 @@ def google_login_callback(request):
         )
     except Exception:
         logger.exception("Google sign-in failed")
-        messages.error(request, "Google couldn’t sign you in. Please try again.")
-        return redirect("accounts:login")
+        return _google_sign_in_failed(request, pending, "exchange_failed")
 
     connect_user_id = pending.get("connect_user_id")
     if connect_user_id is not None:

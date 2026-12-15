@@ -64,7 +64,8 @@
                         <form method="post" action="{% url 'calendars:google_disconnect' %}" data-confirm="Plans imported from Google Calendar leave the schedule. You can connect again later." data-confirm-title="Disconnect Google Calendar?">{% csrf_token %}<button class="btn btn-quiet" type="submit">Disconnect Google Calendar</button></form>
                     </div>
                 {% else %}
-                    <p class="span">Bring the events already in your Google Calendar into the family schedule. Syncmily only asks to read your calendar.</p>
+                    <p class="span">Bring the events already in your Google Calendar into the family schedule. Syncmily only asks to read your events. <a href="{% url 'privacy' %}">How Syncmily uses Google data</a></p>
+                    {% if google_unfinished %}<p class="note" role="status"><b>Didn’t finish connecting?</b> If Google showed “Access blocked” or another error, nothing was connected and your family’s plans haven’t changed. Try again later or with another Google account. You can still add plans here yourself.</p>{% endif %}
                     <form class="actions start" method="post" action="{% url 'calendars:google_connect' workspace.pk %}">{% csrf_token %}<button class="btn btn-quiet" type="submit">Connect Google Calendar</button></form>
                 {% endif %}
             </section>
