@@ -235,7 +235,7 @@ class MultiWorkspaceTests(TestCase):
         res_get = self.client.get(reverse("accounts:create_workspace"))
         self.assertRedirects(res_get, reverse("accounts:dashboard"))
         self.assertNotContains(
-            self.client.get(reverse("accounts:dashboard")), "Create new family"
+            self.client.get(reverse("accounts:dashboard")), "Create new workspace"
         )
 
     def test_unauthorized_workspace_switch_is_rejected_and_session_tamper_ignored(self):

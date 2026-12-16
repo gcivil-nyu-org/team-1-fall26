@@ -64,7 +64,7 @@ class InviteDeliveryTests(TestCase):
         self.assertEqual(len(mail.outbox), 1)
         # Spec 10.1 (invite email): a fixed subject with no family name.
         self.assertEqual(
-            mail.outbox[0].subject, "You have been invited to a family on Syncmily"
+            mail.outbox[0].subject, "You have been invited to a workspace on Syncmily"
         )
         self.assertContains(response, "Invite emailed to mateo@example.com")
 
@@ -197,10 +197,12 @@ class InviteDeliveryTests(TestCase):
         self.assertEqual(len(mail.outbox), 0)
 
     def test_primary_admin_is_listed_once(self):
-        response = self.client.get(self.members_url)
+        response = self.client.get(
+            reverse("accounts:workspace_detail", args=[self.workspace.pk])
+        )
 
-        # The redesigned Members page lists the family once, the admin included.
-        self.assertContains(response, "In the family (1)")
+        # The Members page lists everyone once, the admin included.
+        self.assertContains(response, "1 member")
         self.assertContains(response, "Parent, admin", count=1)
 
 

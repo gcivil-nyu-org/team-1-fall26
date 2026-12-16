@@ -1,4 +1,4 @@
-{% comment %}The invite form; posts to the members page, which sends the email. Needs form, workspace.{% endcomment %}
+{% comment %}The invite form; posts to the Add member page, which sends the email. Needs form, workspace.{% endcomment %}
 <form class="invite-form" method="post" action="{% url 'accounts:manage_members' workspace.pk %}">
     {% csrf_token %}
     {% if form.non_field_errors %}<div class="form-error" role="alert">{{ form.non_field_errors }}</div>{% endif %}
@@ -10,7 +10,7 @@
     <fieldset class="choice">
         <legend>They join as</legend>
         {% for choice in form.role %}
-            <label>{{ choice.tag }}<span>{{ choice.choice_label }}<small>{% if choice.data.value == 'parent' %}Adds events and sees the family week.{% else %}Gets their own kid view.{% endif %}</small></span></label>
+            <label>{{ choice.tag }}<span>{{ choice.choice_label }}<small>{% if choice.data.value == 'parent' %}Adds events and sees everyone’s week.{% else %}Gets their own kid view.{% endif %}</small></span></label>
         {% endfor %}
         {{ form.role.errors }}
     </fieldset>

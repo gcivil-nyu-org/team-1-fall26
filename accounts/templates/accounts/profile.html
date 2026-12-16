@@ -45,7 +45,7 @@
             </details>
             <div class="row setting-row">
                 <div class="grow">
-                    <b>Your families</b>
+                    <b>Your workspaces</b>
                     {% if workspaces %}
                         <small>
                             {% for item in workspaces %}
@@ -53,22 +53,22 @@
                             {% endfor %}
                         </small>
                     {% else %}
-                        <small>Not in a family yet.</small>
+                        <small>Not in a workspace yet.</small>
                     {% endif %}
                 </div>
                 {% if can_create_workspace %}
-                    <a class="btn btn-quiet" href="{% url 'accounts:create_workspace' %}">{% if workspaces %}Create new family{% else %}Start a family{% endif %}</a>
+                    <a class="btn btn-quiet" href="{% url 'accounts:create_workspace' %}">{% if workspaces %}Create new workspace{% else %}Start a workspace{% endif %}</a>
                 {% endif %}
             </div>
             {% for item in workspaces %}{% if item.can_leave %}
                 <div class="row setting-row">
-                    <div class="grow"><b translate="no">{{ item.workspace.name }}</b><small>You can leave this family. Your account and other families stay.</small></div>
-                    <form method="post" action="{% url 'accounts:leave_workspace' item.workspace.pk %}" data-confirm-title="Leave {{ item.workspace.name }}?" data-confirm="Your chat messages, colour and imported Google events in this family are deleted. Plans and checklists you made stay, under the admin’s name. You need a new invite to come back.">{% csrf_token %}<button class="btn btn-quiet btn-danger" type="submit">Leave</button></form>
+                    <div class="grow"><b translate="no">{{ item.workspace.name }}</b><small>You can leave this workspace. Your account and other workspaces stay.</small></div>
+                    <form method="post" action="{% url 'accounts:leave_workspace' item.workspace.pk %}" data-confirm-title="Leave {{ item.workspace.name }}?" data-confirm="Your chat messages, colour and imported Google events in this workspace are deleted. Plans and checklists you made stay, under the admin’s name. You need a new invite to come back.">{% csrf_token %}<button class="btn btn-quiet btn-danger" type="submit">Leave</button></form>
                 </div>
             {% endif %}{% endfor %}
             {% if request.user.email %}
                 <div class="row setting-row">
-                    <div class="grow"><b>Email</b><small><span translate="no">{{ request.user.email }}</span>{% if not email_verified %}. Not confirmed yet: open the link we emailed you. Until then you can’t invite family members.{% endif %}</small></div>
+                    <div class="grow"><b>Email</b><small><span translate="no">{{ request.user.email }}</span>{% if not email_verified %}. Not confirmed yet: open the link we emailed you. Until then you can’t invite anyone.{% endif %}</small></div>
                     {% if not email_verified %}
                         <form method="post" action="{% url 'accounts:resend_verification' %}">{% csrf_token %}<button class="btn btn-quiet" type="submit">Send a new link</button></form>
                     {% endif %}

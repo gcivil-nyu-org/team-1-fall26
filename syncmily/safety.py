@@ -798,8 +798,8 @@ QUOTA_RULES = {
     "members": (
         _count_members,
         limits.QUOTAS.members_per_family,
-        "This family has {limit} members and open invites, the most Syncmily allows. "
-        "Remove someone or cancel an invite first.",
+        "This workspace has {limit} members and open invites, the most Syncmily "
+        "allows. Remove someone or cancel an invite first.",
     ),
     "chat_messages": (
         _count_chat_messages,
