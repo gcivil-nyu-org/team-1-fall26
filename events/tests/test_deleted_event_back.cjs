@@ -109,6 +109,9 @@ function runPaint({
         replacedUrls,
         storageMap,
         fetchCalls,
+        dispatchDocument(type, event) {
+            for (const fn of docListeners.get(type) || []) fn(event);
+        },
         async dispatchWindow(type, event = {}) {
             for (const fn of winListeners.get(type) || []) {
                 await fn(event);
@@ -190,4 +193,21 @@ test("bfcache pageshow or cross-tab deletion redirects off deleted event page", 
     assert.deepEqual(resTab.replacedUrls, [
         "/events/workspaces/ws-1/?date=2026-11-05",
     ]);
+});
+
+test("the Directions menu stays open when focus lands on the sheet around it", () => {
+    const menu = {
+        open: true,
+        matches: (s) => s === "[data-event-pop][open]" && menu.open,
+    };
+    const page = runPaint({ pathname: "/events/", elements: [menu] });
+    // iPhone Safari: tapping a map link focuses the sheet, before the click.
+    const sheet = { querySelector: () => menu, closest: () => null };
+    page.dispatchDocument("focusin", { target: sheet });
+    assert.equal(menu.open, true);
+
+    // Focus moving to something else on the page still closes it.
+    const elsewhere = { querySelector: () => null, closest: () => null };
+    page.dispatchDocument("focusin", { target: elsewhere });
+    assert.equal(menu.open, false);
 });

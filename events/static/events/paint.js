@@ -287,6 +287,9 @@
         closeEventMenus(menu && !event.target.closest("a") ? menu : null);
     });
     document.addEventListener("focusin", function (event) {
+        // Safari doesn't focus a tapped link, it focuses the sheet around the menu. Closing the menu
+        // then would hide the link before the tap lands.
+        if (event.target.querySelector("[data-event-pop][open]")) return;
         closeEventMenus(event.target.closest("[data-event-pop]"));
     });
     document.addEventListener("keydown", function (event) {
