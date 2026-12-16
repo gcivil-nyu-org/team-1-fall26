@@ -554,7 +554,13 @@ EVENT_FORM = lambda c: {  # noqa: E731
     "end_date": P("date", ""),
     "end_time": P("time", "11:00"),
     "timezone": P("tz", TZ),
+    "location_type": P(
+        "choice", "in_person", ["in_person", "virtual", "hybrid", "home", "none"]
+    ),
     "location": P("text", "Central Park"),
+    "meeting_platform": P("text", "Zoom"),
+    "meeting_url": P("text", "https://zoom.us/j/123456789"),
+    "allow_clear": P("bool", "on"),
     "latitude": P("float", "40.78"),
     "longitude": P("float", "-73.96"),
     "transport_mode": P(
@@ -951,6 +957,18 @@ ENDPOINTS = [
             "dropoff_driver": P("int", "1"),
             "pickup_driver": P("int", "1"),
             "timezone": P("tz", TZ),
+        },
+    ),
+    S(
+        "events_detail_meeting_link",
+        "events:detail",
+        lambda c: [c["event"]],
+        "POST",
+        PARENTS,
+        {
+            "action": P("choice", "meeting_link", ["meeting_link", "drivers"]),
+            "meeting_url": P("text", "https://zoom.us/j/123456789"),
+            "remove": P("bool", ""),
         },
     ),
     S(

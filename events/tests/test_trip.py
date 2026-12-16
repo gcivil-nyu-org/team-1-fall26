@@ -555,7 +555,7 @@ class TripCardTests(TestCase):
             ends_at=starts_at + timedelta(hours=hours),
             latitude=point[0],
             longitude=point[1],
-            **fields,
+            **{"transport_mode": Event.TransportMode.TRANSIT, **fields},
         )
         event.participants.set(people)
         return event
@@ -1031,6 +1031,7 @@ class MissedTripTests(TestCase):
             created_by=self.admin,
             workspace=self.workspace,
             title="Meeting",
+            transport_mode=Event.TransportMode.TRANSIT,
             starts_at=now + timedelta(minutes=10),
             ends_at=now + timedelta(minutes=70),
             latitude=UNION_SQ[0],

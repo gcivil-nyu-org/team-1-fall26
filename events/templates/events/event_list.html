@@ -61,7 +61,7 @@
                     <span class="dot{% if not first.hue %} dot-quiet{% endif %}" aria-hidden="true">{% if first %}{{ first.user|initial }}{% endif %}</span>
                     <span class="grow">
                         <b>{{ event.title }}</b>
-                        <small><span translate="no">{% for member in event.people %}{{ member.user|person }}{% if not forloop.last %}, {% endif %}{% empty %}All members{% endfor %}</span>{% if event.is_tentative %}, not confirmed yet{% endif %}{% if event.location %} · {{ event.location }}{% endif %}{% if not workspace and event.workspace %} · {{ event.workspace.name }}{% endif %}{% if event.source == 'google' %} · From Google Calendar{% endif %}</small>
+                        <small><span translate="no">{% for member in event.people %}{{ member.user|person }}{% if not forloop.last %}, {% endif %}{% empty %}All members{% endfor %}</span>{% if event.is_tentative %}, not confirmed yet{% endif %}{% if event.place_label %} · {{ event.place_label }}{% endif %}{% if not workspace and event.workspace %} · {{ event.workspace.name }}{% endif %}{% if event.source == 'google' %} · From Google Calendar{% endif %}</small>
                         {% if event.requires_transport %}<small>{% include "events/_driver_summary.html" %}</small>{% endif %}
                     </span>
                     <span class="when">{{ event.starts_at|clock }}{% if event.starts_at|date:"Y-m-d" != event.ends_at|date:"Y-m-d" %}<small>to {{ event.ends_at|date:"D j" }}</small>{% endif %}</span>

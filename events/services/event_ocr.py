@@ -35,6 +35,8 @@ from PIL import (
     ImageStat,
 )
 
+from events import meetings
+
 logger = logging.getLogger(__name__)
 
 
@@ -1988,6 +1990,14 @@ def _parse_single_block(lines, reference_date, doc_years):
         else None
     )
 
+    # The same rules as a typed description, so a flyer for a Zoom class and the words
+    # "class on Zoom" give the same event. A scan never suggests how to travel.
+    text, links = meetings.take_links("\n".join(lines))
+    place = meetings.infer_details(text, links, location=location or "")
+    location = place["location"]
+    if place["location_type"] == meetings.HOME:
+        place["location_type"] = None  # "at home" on a flyer is rarely the venue
+
     event_data = {
         "title": title,
         "date": event_date,
@@ -1995,6 +2005,9 @@ def _parse_single_block(lines, reference_date, doc_years):
         "end_date": end_date,
         "end_time": end_time,
         "location": location,
+        "location_type": place["location_type"],
+        "meeting_platform": place["meeting_platform"],
+        "meeting_url": place["meeting_url"],
     }
 
     missing_fields = [field for field in REQUIRED_EVENT_FIELDS if not event_data[field]]
@@ -2015,6 +2028,8 @@ def _parse_single_block(lines, reference_date, doc_years):
         "end_date": _format_display_date(end_date),
         "end_time": _format_display_time(end_time),
         "location": location,
+        "meeting_platform": place["meeting_platform"],
+        "meeting_url": place["meeting_url"],
     }
 
     return {
@@ -2060,7 +2075,10 @@ def parse_event_text(text, *, timezone_name=None, reference_date=None):
         for cand in candidates
         if cand["event"]["date"]
         or cand["event"]["start_time"]
-        or (cand["event"]["title"] and cand["event"]["location"])
+        or (
+            cand["event"]["title"]
+            and (cand["event"]["location"] or cand["event"]["meeting_platform"])
+        )
     ]
     if not usable_candidates:
         raise EventOCRError(

@@ -120,7 +120,8 @@ def leave_marker(event):
     from events.models import Event
 
     return (
-        event.transport_mode == Event.TransportMode.TRANSIT
+        event.has_place
+        and event.transport_mode == Event.TransportMode.TRANSIT
         and event.has_valid_coordinates
         and event.starts_at > timezone.now()
     )

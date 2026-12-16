@@ -450,6 +450,14 @@ dialog.sheet[open], dialog.confirm[open] { animation: rise .22s cubic-bezier(.16
 .event-pop .view-pop { min-width: 180px; }
 .event-pop .is-danger { color: var(--danger); }
 .event-pop-up .view-pop { top: auto; right: auto; bottom: calc(100% + 6px); left: 0; min-width: 230px; }
+.link-edit > summary { display: inline-flex; align-items: center; min-height: 28px; color: var(--muted); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; list-style: none; }
+.link-edit > summary::-webkit-details-marker { display: none; }
+.link-edit > summary:hover { color: var(--ink); }
+.link-edit form { display: grid; gap: 8px; margin-top: 4px; }
+.link-edit-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+body.paint .event-facts .join-link, body.paint .link-edit-actions .btn { height: 32px; min-height: 32px; padding: 0 12px; font-size: 13px; }
+.event-facts .join-link { margin: -5px 0; }
+@media (max-width: 900px) { .link-edit > summary { min-height: 44px; } body.paint .event-facts .join-link, body.paint .link-edit-actions .btn { height: 44px; min-height: 44px; } .event-facts .join-link { margin: -11px 0; } .event-facts > li:has(.event-pop) + li:has(.join-link) { margin-top: 14px; } }
 .event-more { margin-top: 12px; }
 .event-facts + .event-more { margin-top: 20px; }
 .event-more + .event-more { margin-top: 0; }
@@ -508,6 +516,16 @@ dialog.sheet[open], dialog.confirm[open] { animation: rise .22s cubic-bezier(.16
 
 [data-event-form]:not([data-progressive-ready="true"]) .who-summary { display: none; }
 [data-event-form]:not([data-progressive-ready="true"]) .who-drawer[hidden] { display: block !important; }
+
+.paint .place-pick { margin: 0 0 16px; padding: 0; border: 0; min-width: 0; }
+.place-kinds { display: flex; flex-wrap: wrap; gap: 8px; }
+.paint .place-kinds label { position: relative; display: inline-flex; align-items: center; min-height: 36px; margin: 0; padding: 0 14px; border: 1px solid var(--control); border-radius: 999px; font-size: 13px; font-weight: 500; cursor: pointer; }
+.paint .place-kinds input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; }
+.place-kinds label:hover { background: var(--raised); }
+.paint .place-kinds label:has(input:checked) { border-color: var(--ink); background: var(--ink); color: var(--card); }
+.place-kinds label:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
+.paint .place-clears, .clear-anyway { margin: 10px 0 0; }
+@media (max-width: 900px) { .paint .place-kinds label { min-height: 44px; } }
 
 .field-ride-toggle { margin-top: 8px; margin-bottom: 12px; }
 .field-tentative { margin-top: 4px; margin-bottom: 16px; }
@@ -789,6 +807,7 @@ body.paint .my-day-head .x { color: inherit; }
 .my-day-plan.tent { padding-inline: 12px; margin-inline: -12px; outline: 2px dashed var(--line); outline-offset: -4px; border-radius: 8px; }
 .paint .my-day-when { margin: 0; font-size: 16px; font-weight: 600; }
 .my-day-plan b { display: block; font-size: 22px; line-height: 28px; overflow-wrap: anywhere; }
+.my-day-join { font-weight: 600; color: var(--ink); }
 .my-day-maybe, .my-day-where { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 16px; color: var(--muted); }
 .my-day-maybe { font-weight: 600; }
 .paint .my-day-ride { display: grid; gap: 4px; margin: 10px 0 0; padding: 10px 12px; border-left: 6px solid var(--s3, var(--line)); border-radius: 6px; background: var(--raised); font-size: 16px; line-height: 22px; }

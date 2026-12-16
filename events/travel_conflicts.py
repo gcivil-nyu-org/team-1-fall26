@@ -23,6 +23,9 @@ def find_travel_checks(event, participants):
     """
     if event.workspace_id is None:
         return []
+    # Nothing to time without a place to reach and a way of getting there.
+    if not event.has_directions or not event.transport_mode:
+        return []
 
     checks = []
     # One budget for the whole call: a save or a preview never waits on routing
@@ -54,7 +57,7 @@ def _check_participants(event, participants, checks):
             if first is None or second is None:
                 continue
 
-            if not first.location.strip() or not second.location.strip():
+            if not first.has_directions or not second.has_directions:
                 continue
 
             available_minutes = int(

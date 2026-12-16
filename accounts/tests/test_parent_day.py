@@ -120,7 +120,7 @@ class ParentDayTests(TestCase):
             [item["event"].title for item in self.briefing(MORNING)["items"]],
             ["Lucia's dentist", "Tomas's swim", "Family dinner", "Parents' night out"],
         )
-        self.assertIn("4 family plans left today.", pop_up)
+        self.assertIn("4 plans left today.", pop_up)
         self.assertIn("All members", pop_up)
         self.assertIn('You, <span translate="no">Mateo</span>', pop_up)
 
@@ -238,13 +238,11 @@ class ParentDayTests(TestCase):
         pop_up = self.pop_up(self.dashboard(at(WEDNESDAY, 21)))
 
         self.assertIn("Your day tomorrow", pop_up)
-        self.assertIn("The family is done for today. Here’s tomorrow.", pop_up)
+        self.assertIn("Everyone is done for today. Here’s tomorrow.", pop_up)
         self.assertIn("Thursday school", pop_up)
         self.assertIn("No drives for you tomorrow.", pop_up)
         Event.objects.all().delete()
-        self.assertIn(
-            "A free day for the family.", self.pop_up(self.dashboard(MORNING))
-        )
+        self.assertIn("A free day for everyone.", self.pop_up(self.dashboard(MORNING)))
 
     # ---- Changing how a plan is reached, right from the pop-up ----
 

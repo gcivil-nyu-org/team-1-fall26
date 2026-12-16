@@ -10,7 +10,7 @@
         <p class="span">
             {{ event.starts_at|date:"l j F Y" }}, {{ event.starts_at|clock }} to {% if event.starts_at|date:"Y-m-d" != event.ends_at|date:"Y-m-d" %}{{ event.ends_at|date:"l j F Y" }}, {% endif %}{{ event.ends_at|clock }} ({{ timezone_name }})
         </p>
-        {% if event.location %}<p>{{ event.location }}</p>{% endif %}
+        {% if event.place_label %}<p>{{ event.place_label }}</p>{% endif %}
         <p>This cannot be undone. Linked checklists will be kept.</p>
         <form method="post" action="{% url 'events:delete' event.pk %}?{{ timezone_query }}" data-full-page>
             {% csrf_token %}

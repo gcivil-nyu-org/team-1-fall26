@@ -20,7 +20,7 @@ from syncmily.limits import EVENT_FIRST_DAY, EVENT_LAST_DAY
 
 from accounts.models import Workspace
 
-from . import places
+from . import meetings, places
 from .access import event_drivers, event_participants, family_workspaces
 from .conflicts import scheduling_conflict_message
 from .models import Event, TripStart
@@ -278,7 +278,12 @@ class EventScheduleForm(EventTimezoneForm):
 
 class EventForm(SafeFormMixin, EventTimezoneForm):
     class Meta:
-        text_policies = {"title": "TITLE", "location": "PLACE"}
+        text_policies = {
+            "title": "TITLE",
+            "location": "PLACE",
+            "meeting_platform": "LABEL",
+            "meeting_url": "MEETING_URL",
+        }
 
     field_order = [
         "submission_token",
@@ -289,9 +294,12 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
         "end_date",
         "end_time",
         "timezone",
+        "location_type",
         "location",
         "latitude",
         "longitude",
+        "meeting_platform",
+        "meeting_url",
         "transport_mode",
         "requires_transport",
         "dropoff_driver",
@@ -345,6 +353,15 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
         widget=forms.TimeInput(attrs={"type": "time"}),
     )
 
+    # Not required: a request without it keeps the event's own kind, or "in person".
+    location_type = forms.ChoiceField(
+        label="Where is it?",
+        choices=Event.LocationType.choices,
+        initial=Event.LocationType.IN_PERSON,
+        required=False,
+        widget=forms.RadioSelect,
+    )
+
     # Location field used by Photon autocomplete.
     # Users can still enter a location manually.
     location = forms.CharField(
@@ -372,10 +389,39 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
         widget=forms.HiddenInput(),
     )
 
+    meeting_platform = forms.CharField(
+        label="Meeting app (optional)",
+        max_length=limits.TEXT.meeting_platform,
+        required=False,
+        widget=forms.TextInput(
+            attrs={
+                "autocomplete": "off",
+                "placeholder": "Zoom, Google Meet or another",
+                "list": "meeting-platforms",
+            }
+        ),
+    )
+
+    meeting_url = forms.CharField(
+        label="Meeting link (optional)",
+        max_length=limits.TEXT.meeting_url,
+        required=False,
+        help_text="You can add or update the meeting link later.",
+        widget=forms.TextInput(
+            attrs={
+                "autocomplete": "off",
+                "inputmode": "url",
+                "autocapitalize": "none",
+                "spellcheck": "false",
+                "placeholder": "https://",
+            }
+        ),
+    )
+
     transport_mode = forms.ChoiceField(
-        label="How will you travel to this event?",
-        choices=Event.TransportMode.choices,
-        initial=Event.TransportMode.TRANSIT,
+        label="How are you getting there? (optional)",
+        choices=[("", "Not set"), *Event.TransportMode.choices],
+        required=False,
     )
 
     # Shown only after a scheduling conflict: families do double-book on purpose.
@@ -385,6 +431,9 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
     # spans several days (#219).
     allow_shorten = forms.BooleanField(required=False)
 
+    # Set once the person has been told what changing the kind of event removes.
+    allow_clear = forms.BooleanField(required=False)
+
     is_tentative = forms.BooleanField(
         label="Not confirmed yet",
         required=False,
@@ -392,7 +441,7 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
     )
 
     participants = forms.ModelMultipleChoiceField(
-        label="Family members (optional)",
+        label="Members (optional)",
         queryset=get_user_model().objects.none(),
         required=False,
         widget=forms.CheckboxSelectMultiple,
@@ -444,7 +493,132 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
             f"{new_end:%a} {new_end.day} {new_end:%b}.",
         )
 
+    def _settle_place(self, cleaned_data):
+        """Keep only what this kind of event can have, and ask before that drops
+        anything already saved on it."""
+        kind = (
+            cleaned_data.get("location_type")
+            or (self.instance.location_type if self.instance else "")
+            or Event.LocationType.IN_PERSON
+        )
+        cleaned_data["location_type"] = kind
+        unused = {}
+        if kind not in meetings.PLACE_TYPES:
+            unused.update(
+                location="",
+                latitude=None,
+                longitude=None,
+                transport_mode="",
+                requires_transport=False,
+                dropoff_driver=None,
+                pickup_driver=None,
+            )
+        if kind not in meetings.ONLINE_TYPES:
+            unused.update(meeting_platform="", meeting_url="")
+        for name, value in unused.items():
+            # The box is hidden, so a mistake in it must not block the save.
+            self._errors.pop(name, None)
+            cleaned_data[name] = value
+
+        if kind in meetings.ONLINE_TYPES and "meeting_url" not in self._errors:
+            try:
+                url = meetings.clean_meeting_url(cleaned_data.get("meeting_url"))
+            except forms.ValidationError as error:
+                self.add_error("meeting_url", error)
+            else:
+                cleaned_data["meeting_url"] = url
+                cleaned_data["meeting_platform"] = meetings.platform_name(
+                    url, cleaned_data.get("meeting_platform") or ""
+                )
+
+        self.clears = self.saved_details_lost(kind)
+        if self.clears and not cleaned_data.get("allow_clear"):
+            self.needs_clear_consent = True
+            self.add_error(
+                "location_type",
+                f"Saving this change removes {self.clears}. "
+                "Tick the box below to go ahead, or choose the old option again.",
+            )
+
+    def saved_details_lost(self, kind):
+        """What the saved event has that this kind can't keep, as a phrase, or ""."""
+        event = self.instance
+        if event is None:
+            return ""
+        lost = []
+        if kind not in meetings.PLACE_TYPES and event.has_place:
+            if event.location:
+                lost.append("the place")
+            if event.transport_mode:
+                lost.append("how you’re getting there")
+            if event.requires_transport:
+                lost.append("the ride")
+        if kind not in meetings.ONLINE_TYPES and event.is_online:
+            if event.meeting_platform or event.meeting_url:
+                lost.append("the meeting details")
+        if len(lost) > 1:
+            return f"{', '.join(lost[:-1])} and {lost[-1]}"
+        return "".join(lost)
+
+    def clear_notices(self):
+        """{kind: what choosing it removes}, so the page can say so straight away."""
+        return {
+            kind: phrase
+            for kind in Event.LocationType.values
+            if (phrase := self.saved_details_lost(kind))
+        }
+
+    def location_choices(self):
+        """[(radio, what choosing it removes from the saved event)]"""
+        notices = self.clear_notices()
+        return [
+            (radio, notices.get(radio.data["value"], ""))
+            for radio in self["location_type"]
+        ]
+
+    def shown_location_type(self):
+        """The kind the form opens on."""
+        value = self["location_type"].value()
+        if value in Event.LocationType.values:
+            return value
+        return self.instance.location_type if self.instance else "in_person"
+
+    def shows_place(self):
+        return self.shown_location_type() in meetings.PLACE_TYPES
+
+    def shows_meeting(self):
+        return self.shown_location_type() in meetings.ONLINE_TYPES
+
+    def shows_transport(self):
+        """How people travel matters once there is somewhere to go, or a choice."""
+        names = ("transport_mode", "requires_transport")
+        drivers = ("dropoff_driver", "pickup_driver")
+        return self.shows_place() and (
+            any(
+                self[name].value()
+                for name in ("location", *names)
+                if name in self.fields
+            )
+            or any(name in self.errors for name in (*names, *drivers))
+        )
+
+    def shows_ride(self):
+        """Rides go by car; one that is already arranged always stays in view."""
+        return (
+            self["transport_mode"].value() == Event.TransportMode.DRIVING
+            or bool(self["requires_transport"].value())
+            or any(
+                name in self.errors
+                for name in ("requires_transport", "dropoff_driver", "pickup_driver")
+            )
+        )
+
+    def meeting_platforms(self):
+        return meetings.PLATFORM_NAMES
+
     def __init__(self, *args, user=None, workspace=None, instance=None, **kwargs):
+        self.clears = ""
+        self.needs_clear_consent = False
         self.instance = instance
         if instance is not None:
             workspace = instance.workspace
@@ -455,9 +629,12 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
                 name: getattr(instance, name)
                 for name in (
                     "title",
+                    "location_type",
                     "location",
                     "latitude",
                     "longitude",
+                    "meeting_platform",
+                    "meeting_url",
                     "transport_mode",
                     "is_tentative",
                     "requires_transport",
@@ -559,6 +736,8 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
                         "Choose a date between 1900 and 2100.",
                     )
 
+        self._settle_place(cleaned_data)
+
         # Validate coordinates.
         latitude = cleaned_data.get("latitude")
         longitude = cleaned_data.get("longitude")
@@ -613,10 +792,13 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
             timezone_name=cleaned_data["timezone"],
             starts_at=cleaned_data["starts_at"],
             ends_at=cleaned_data["ends_at"],
+            location_type=cleaned_data["location_type"],
             location=location,
             latitude=latitude,
             longitude=longitude,
-            transport_mode=cleaned_data["transport_mode"],
+            meeting_platform=cleaned_data.get("meeting_platform") or "",
+            meeting_url=cleaned_data.get("meeting_url") or "",
+            transport_mode=cleaned_data.get("transport_mode") or "",
             is_tentative=cleaned_data.get("is_tentative", False),
             requires_transport=requires_transport,
             dropoff_driver=dropoff_driver,
@@ -732,6 +914,34 @@ class PrefillForm(forms.Form):
 
 class TransportModeForm(forms.Form):
     transport_mode = forms.ChoiceField(choices=Event.TransportMode.choices)
+
+
+class MeetingLinkForm(SafeFormMixin, forms.Form):
+    """The one box behind "Add meeting link" on an event. Blank removes the link."""
+
+    class Meta:
+        text_policies = {"meeting_url": "MEETING_URL"}
+
+    remove = forms.BooleanField(required=False)
+    meeting_url = forms.CharField(
+        label="Meeting link",
+        max_length=limits.TEXT.meeting_url,
+        required=False,
+        widget=forms.TextInput(
+            attrs={
+                "autocomplete": "off",
+                "inputmode": "url",
+                "autocapitalize": "none",
+                "spellcheck": "false",
+                "placeholder": "https://",
+            }
+        ),
+    )
+
+    def clean_meeting_url(self):
+        if self.cleaned_data.get("remove"):
+            return ""
+        return meetings.clean_meeting_url(self.cleaned_data["meeting_url"])
 
 
 class MemberColorsForm(forms.Form):

@@ -328,6 +328,28 @@ function buildFormDom() {
         reviewStatus,
         reviewTravel
     );
+    const kinds = new FakeElement("fieldset", { "data-place-pick": "" });
+    const radios = ["in_person", "virtual", "hybrid", "home", "none"].map((kind) => {
+        const label = new FakeElement("label");
+        if (!["in_person", "hybrid"].includes(kind)) {
+            label.setAttribute("data-clears", "the place");
+        }
+        const radio = new FakeElement("input", { name: "location_type", value: kind });
+        label.append(radio);
+        kinds.append(label);
+        return radio;
+    });
+    radios[0].checked = true;
+    const notice = new FakeElement("p", { "data-clear-notice": "", hidden: "" });
+    const allowClear = new FakeElement("input", { "data-allow-clear": "" });
+    kinds.append(notice, allowClear);
+    const place = new FakeElement("div", { "data-place-section": "" });
+    const meeting = new FakeElement("div", { "data-meeting-section": "" });
+    const platform = new FakeElement("input", { name: "meeting_platform" });
+    const meetingUrl = new FakeElement("input", { name: "meeting_url" });
+    meeting.append(platform, meetingUrl);
+    place.append(location);
+
     const reviewNotice = new FakeElement("p", { "data-review-notice": "" });
 
     form.append(
@@ -336,7 +358,9 @@ function buildFormDom() {
         timesContainer,
         tzInput,
         whoPick,
-        location,
+        kinds,
+        place,
+        meeting,
         lat,
         lon,
         locDetails,
@@ -388,6 +412,13 @@ function buildFormDom() {
         doc,
         win,
         form,
+        radios,
+        notice,
+        allowClear,
+        place,
+        meeting,
+        platform,
+        locDetails,
         title,
         date,
         startTime,
@@ -515,7 +546,8 @@ test("end_date toggle, clearing location, and incomplete time never keep stale v
     dom.endTime.dispatchEvent({ type: "input", bubbles: true });
     assert.match(dom.reviewWhen.textContent, /12:45 PM/);
 
-    // Enabling ride then clearing location resets both where and drivers
+    // A ride stays on, and in view, when the place is cleared: nothing is dropped
+    // unseen. Turning it off resets the drivers.
     dom.rideCheck.checked = true;
     dom.rideCheck.dispatchEvent({ type: "change", bubbles: true });
     dom.dropoff.selectedIndex = 1;
@@ -525,6 +557,53 @@ test("end_date toggle, clearing location, and incomplete time never keep stale v
 
     dom.location.value = "";
     dom.location.dispatchEvent({ type: "input", bubbles: true });
-    assert.equal(dom.reviewWhere.textContent, "No place set");
+    assert.equal(dom.reviewWhere.textContent, "No place set, car");
+    assert.match(dom.reviewDrivers.textContent, /Drop-off: Alex/);
+    dom.rideCheck.checked = false;
+    dom.rideCheck.dispatchEvent({ type: "change", bubbles: true });
     assert.equal(dom.reviewDrivers.textContent, "No transportation requested");
+    assert.equal(dom.dropoff.value, "");
+});
+
+test("the kind of event decides which fields show, and says what saving removes", () => {
+    const dom = buildFormDom();
+    const form = dom.form;
+    const pick = (kind) => {
+        dom.radios.forEach((radio) => {
+            radio.checked = radio.getAttribute("value") === kind;
+        });
+        dom.radios
+            .find((radio) => radio.checked)
+            .dispatchEvent({ type: "change", bubbles: true });
+    };
+    const { place, meeting, notice, allowClear, locDetails } = dom;
+    assert.ok(form);
+    assert.equal(place.hidden, false);
+    assert.equal(meeting.hidden, true);
+    assert.equal(notice.hidden, true);
+
+    pick("virtual");
+    assert.equal(place.hidden, true);
+    assert.equal(meeting.hidden, false);
+    assert.equal(locDetails.hidden, true);
+    assert.equal(notice.textContent, "Saving this change removes the place.");
+    assert.equal(allowClear.value, "on");
+    assert.equal(dom.reviewWhere.textContent, "Online");
+    dom.platform.value = "Zoom";
+    dom.platform.dispatchEvent({ type: "input", bubbles: true });
+    assert.equal(dom.reviewWhere.textContent, "Zoom");
+
+    for (const kind of ["home", "none"]) {
+        pick(kind);
+        assert.equal(place.hidden && meeting.hidden && locDetails.hidden, true);
+    }
+    assert.equal(dom.reviewWhere.textContent, "No place set");
+
+    // Back again: the typed place was only hidden, never lost.
+    pick("hybrid");
+    assert.equal(place.hidden || meeting.hidden || locDetails.hidden, false);
+    assert.match(dom.reviewWhere.textContent, /^Central Park · Zoom/);
+    pick("in_person");
+    assert.equal(notice.hidden, true);
+    assert.equal(allowClear.value, "");
 });

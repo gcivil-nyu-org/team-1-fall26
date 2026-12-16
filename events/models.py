@@ -10,12 +10,15 @@ from django.utils import timezone
 
 from syncmily.locking import VersionedModel
 from syncmily import constraints
+from syncmily.limits import TEXT
 from syncmily.safety import (
     CleanCharField,
     CleanCoordinatesMixin,
     CleanTextQuerySet,
     validate_event_window,
 )
+
+from . import meetings
 
 
 def default_timezone_name():
@@ -32,6 +35,13 @@ class Event(CleanCoordinatesMixin, VersionedModel):
         TRANSIT = "transit", "Subway / Bus"
         WALKING = "walking", "Walking"
         CYCLING = "cycling", "Cycling"
+
+    class LocationType(models.TextChoices):
+        IN_PERSON = meetings.IN_PERSON, "In person"
+        VIRTUAL = meetings.VIRTUAL, "Online"
+        HYBRID = meetings.HYBRID, "Hybrid"
+        HOME = meetings.HOME, "At home"
+        NONE = meetings.NONE, "No place"
 
     submission_id = models.UUIDField(default=uuid4, unique=True, editable=False)
     created_by = models.ForeignKey(
@@ -70,6 +80,14 @@ class Event(CleanCoordinatesMixin, VersionedModel):
     starts_at = models.DateTimeField()
     ends_at = models.DateTimeField()
     timezone_name = models.CharField(max_length=64, default=default_timezone_name)
+    # Decides which of the fields below can hold anything (see clean() and
+    # constraints.event_place): a place and a way there, a meeting, both or neither.
+    location_type = models.CharField(
+        max_length=20,
+        choices=LocationType.choices,
+        default=LocationType.IN_PERSON,
+        db_default=LocationType.IN_PERSON,
+    )
     location = CleanCharField(
         max_length=255,
         blank=True,
@@ -86,10 +104,29 @@ class Event(CleanCoordinatesMixin, VersionedModel):
         blank=True,
         help_text="Longitude of the event location.",
     )
+    # "" means nobody said how they are getting there.
     transport_mode = models.CharField(
         max_length=20,
         choices=TransportMode.choices,
-        default=TransportMode.TRANSIT,
+        blank=True,
+        default="",
+        db_default="",
+    )
+    meeting_platform = CleanCharField(
+        max_length=TEXT.meeting_platform,
+        blank=True,
+        default="",
+        db_default="",
+        policy="LABEL",
+    )
+    # Opens the meeting for anyone who has it, so only pages limited to the people who
+    # can open this event may show it.
+    meeting_url = CleanCharField(
+        max_length=TEXT.meeting_url,
+        blank=True,
+        default="",
+        db_default="",
+        policy="MEETING_URL",
     )
     # A plan that isn't settled yet (a maybe sleepover). Drawn with a dashed edge.
     is_tentative = models.BooleanField(default=False, db_default=False)
@@ -153,7 +190,10 @@ class Event(CleanCoordinatesMixin, VersionedModel):
             constraints.not_blank("event", "title"),
             constraints.clean_text("event", "title"),
             constraints.clean_text("event", "location"),
+            constraints.clean_text("event", "meeting_platform"),
+            constraints.clean_text("event", "meeting_url"),
             *constraints.coordinates("event", "latitude", "longitude"),
+            *constraints.event_place("event"),
             *constraints.event_window("event"),
         ]
 
@@ -175,9 +215,46 @@ class Event(CleanCoordinatesMixin, VersionedModel):
         )
 
     @property
+    def has_place(self):
+        """True for the kinds of event people travel to: these can have an address, a
+        way of getting there and a ride."""
+        return self.location_type in meetings.PLACE_TYPES
+
+    @property
+    def is_online(self):
+        """True for the kinds of event that can have a meeting link."""
+        return self.location_type in meetings.ONLINE_TYPES
+
+    @property
+    def meeting_label(self):
+        """What to call the online meeting."""
+        return self.meeting_platform or "Online meeting"
+
+    @property
+    def join_url(self):
+        """The meeting link when it is safe to click, else "". Checked again here, so a
+        bad value written around the form still never becomes a link."""
+        if not self.is_online:
+            return ""
+        try:
+            return meetings.clean_meeting_url(self.meeting_url)
+        except ValidationError:
+            return ""
+
+    @property
+    def place_label(self):
+        """Where it happens, in a few words for lists and cards. Never the link."""
+        if self.location_type == self.LocationType.HOME:
+            return "At home"
+        parts = [self.directions_location] if self.has_place else []
+        if self.is_online:
+            parts.append(self.meeting_platform or "Online")
+        return " · ".join(part for part in parts if part)
+
+    @property
     def has_directions(self):
         """Return True if the event has usable location information."""
-        return bool(self.location and self.location.strip())
+        return self.has_place and bool(self.directions_location)
 
     @property
     def directions_location(self):
@@ -187,7 +264,7 @@ class Event(CleanCoordinatesMixin, VersionedModel):
     def clean(self):
         super().clean()
         # The normalizer the save runs, so the checks below see the stored text.
-        for name in ("title", "location"):
+        for name in ("title", "location", "meeting_platform", "meeting_url"):
             setattr(
                 self, name, self._meta.get_field(name).normalize(getattr(self, name))
             )
@@ -195,6 +272,25 @@ class Event(CleanCoordinatesMixin, VersionedModel):
 
         if not self.title:
             errors["title"] = "Enter an event title."
+
+        if not self.has_place:
+            if self.location or self.latitude is not None or self.longitude is not None:
+                errors["location"] = "Only an in-person or hybrid event has a place."
+            if self.transport_mode:
+                errors["transport_mode"] = (
+                    "Only an in-person or hybrid event has a way of getting there."
+                )
+            if self.requires_transport:
+                errors["requires_transport"] = (
+                    "Only an in-person or hybrid event can have a ride."
+                )
+        if self.is_online:
+            try:
+                self.meeting_url = meetings.clean_meeting_url(self.meeting_url)
+            except ValidationError as error:
+                errors["meeting_url"] = error.messages
+        elif self.meeting_platform or self.meeting_url:
+            errors["meeting_url"] = "Only an online or hybrid event has a meeting."
 
         try:
             ZoneInfo(self.timezone_name)
@@ -237,7 +333,7 @@ class Event(CleanCoordinatesMixin, VersionedModel):
             for field in ("dropoff_driver", "pickup_driver"):
                 driver_id = getattr(self, f"{field}_id")
                 if driver_id and driver_id not in eligible_ids:
-                    errors[field] = "Choose an active adult in this family."
+                    errors[field] = "Choose an active adult in this workspace."
                 elif driver_id and not self.requires_transport:
                     errors[field] = (
                         "Mark transportation as needed before assigning a driver."

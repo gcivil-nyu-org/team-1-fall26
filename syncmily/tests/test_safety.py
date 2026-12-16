@@ -756,6 +756,8 @@ class CleanModelFieldTests(TestCase):
             {
                 ("events.Event", "title"),
                 ("events.Event", "location"),
+                ("events.Event", "meeting_platform"),
+                ("events.Event", "meeting_url"),
                 ("events.TripStart", "label"),
                 ("accounts.Workspace", "name"),
                 ("accounts.Workspace", "home_location"),

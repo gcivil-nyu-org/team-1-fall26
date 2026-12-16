@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from syncmily.text import clean_visible_text, normalize_text, truncate_graphemes
 
-from . import upstream
+from . import meetings, upstream
 
 # Groq API configuration
 API_URL = "https://api.groq.com/openai/v1/responses"
@@ -112,6 +112,9 @@ EVENT_SCHEMA = {
         "end_date": {"type": ["string", "null"]},
         "end_time": {"type": ["string", "null"]},
         "location": {"type": ["string", "null"]},
+        "location_type": {"type": ["string", "null"]},
+        "meeting_platform": {"type": ["string", "null"]},
+        "transport_mode": {"type": ["string", "null"]},
     },
     "required": [
         "title",
@@ -120,9 +123,14 @@ EVENT_SCHEMA = {
         "end_date",
         "end_time",
         "location",
+        "location_type",
+        "meeting_platform",
+        "transport_mode",
     ],
     "additionalProperties": False,
 }
+# A suggestion still helps without these, so their absence is no error.
+OPTIONAL_FIELDS = {"location_type", "meeting_platform", "transport_mode"}
 
 
 # What the AI panel calls each required field the suggestion left empty.
@@ -150,13 +158,13 @@ def _validate_suggestion(data):
 
     expected_fields = set(EVENT_SCHEMA["required"])
 
-    if set(data.keys()) != expected_fields:
+    if not expected_fields - OPTIONAL_FIELDS <= set(data) <= expected_fields:
         raise EventSuggestionError("Unexpected suggestion fields.")
 
     result = {}
 
     for field in EVENT_SCHEMA["required"]:
-        value = data[field]
+        value = data.get(field)
 
         if value is not None and not isinstance(value, str):
             raise EventSuggestionError(f"Invalid value for {field}.")
@@ -314,6 +322,10 @@ def generate_event_suggestion(
 
     current_time = current_time.astimezone(zone)
 
+    # Links stay here. The model sees only which site each one opens, so it can't
+    # repeat, alter or invent a meeting link.
+    shared_description, links = meetings.take_links(description)
+
     # Instructions for the AI model
     instructions = (
         "You extract calendar event information from "
@@ -327,8 +339,26 @@ def generate_event_suggestion(
         "Times must use 24-hour HH:MM format. "
         "Interpret times in the specified local timezone. "
         "Never invent an event date, time, location, "
-        "or duration that the user did not provide "
-        "or clearly imply. "
+        "duration, meeting platform, or way of travelling "
+        "that the user did not provide or clearly imply. "
+        "location is only a physical place or address. "
+        "Never put a link, a meeting platform, 'online' or 'home' in it. "
+        "location_type is one of: "
+        "'in_person' (people go to a physical place), "
+        "'virtual' (people only join online, such as on Zoom, "
+        "in an online meeting or a virtual study session), "
+        "'hybrid' (a physical place and also an online option), "
+        "'home' (it happens at the user's own home), "
+        "'none' (a deadline, reminder or task with no place, "
+        "such as submitting an assignment). "
+        "Use null when you cannot tell. "
+        "meeting_platform is the online service the user names, "
+        "such as Zoom, Google Meet, Microsoft Teams, Webex or Discord. "
+        "transport_mode is 'driving', 'transit' (subway, bus or train), "
+        "'walking' or 'cycling', and only when the user says how "
+        "they will travel; otherwise it must be null. "
+        "Text such as [link: zoom.us] marks a link the user gave. "
+        "Never copy that marker into any field. "
         "Use null for missing or ambiguous information. "
         "An end date must be null unless an event "
         "explicitly ends on a later date. "
@@ -350,7 +380,7 @@ def generate_event_suggestion(
             # Models miscount weekdays; give them the next two weeks to look up.
             f"Next 14 days: {_upcoming_days(current_time.date())}\n"
             f"Timezone: {timezone_name}\n"
-            f"Event description (one JSON string):\n{json.dumps(description)}"
+            f"Event description (one JSON string):\n{json.dumps(shared_description)}"
         ),
         "text": {
             "format": {
@@ -405,7 +435,20 @@ def generate_event_suggestion(
         data = json.loads("".join(text_parts))
 
         # Validate before using in Django's EventForm
-        return _validate_suggestion(data)
+        if isinstance(data, dict) and isinstance(data.get("title"), str):
+            data["title"] = meetings.without_markers(data["title"])
+        suggestion = _validate_suggestion(data)
+        suggestion.update(
+            meetings.infer_details(
+                shared_description,
+                links,
+                location=suggestion["location"],
+                location_type=suggestion["location_type"],
+                platform=suggestion["meeting_platform"],
+                transport_mode=suggestion["transport_mode"],
+            )
+        )
+        return suggestion
 
     except requests.RequestException as error:
         # Remember an outage: after a few failures Groq isn't called for a minute.

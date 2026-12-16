@@ -84,6 +84,7 @@ POLICIES = {
     "TITLE": TextPolicy("TITLE", TEXT.event_title, fit_field=True),
     "NAME": TextPolicy("NAME", TEXT.family_name),
     "PLACE": TextPolicy("PLACE", TEXT.event_location, required=False),
+    "MEETING_URL": TextPolicy("MEETING_URL", TEXT.meeting_url, required=False),
     "LABEL": TextPolicy("LABEL", TEXT.trip_label, required=False, fit_field=True),
     "SEARCH": TextPolicy(
         "SEARCH",
