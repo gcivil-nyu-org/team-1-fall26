@@ -151,7 +151,7 @@ class DayDrivesTests(FamilyMixin, TestCase):
         self.assertNotContains(response, ">Free</small>")
         self.assertNotContains(response, "Nothing planned")
         self.assertContains(response, "Ana, Mateo and Lucía double-booked")
-        self.assertContains(response, 'class="plan overlap"', count=2)
+        self.assertContains(response, 'class="plan overlap"', count=6)
 
     def test_whole_family_all_day_plan_makes_lanes_busy_without_clashes(self):
         self.plan("Trip", at(28, 0), 3 * 24 * 60)
@@ -203,23 +203,21 @@ class DayDrivesTests(FamilyMixin, TestCase):
         self.assertIn(">+2 more</a>", mateo)
         self.assertIn("Drives 32 rides", mateo)
 
-    def test_kids_read_the_day_as_before(self):
-        """D1: no ride notes, no overlap words, no taller headers for a kid."""
+    def test_kid_day_only_shows_their_column_without_parent_controls(self):
         self.swim()
         self.plan("Carpool", at(29, 17), 60, [self.lucia])
         self.plan("Gym", at(29, 17, 30), 60, [self.lucia])
         response = self.page(self.lucia)
-        mateo = self.lane(response, "Mateo")
-        self.assertIn(">Free</small>", mateo)
-        self.assertIn("Nothing planned", mateo)
-        self.assertNotIn("Drives", text(mateo))
-        self.assertNotIn("drive-note", mateo)
+        self.assertEqual(
+            [lane["user"] for lane in response.context["day"]["lanes"]],
+            [self.lucia],
+        )
         lucia = self.lane(response, "Lucía")
         self.assertIn(">3 plans</small>", lucia)
         self.assertNotIn("overlap", lucia)
+        self.assertNotContains(response, "drive-note")
         self.assertNotContains(response, "has-drives")
         self.assertNotContains(response, "my-day-flag")
-        # The words the page already had for a double-booking stay.
         self.assertContains(response, "Lucía double-booked")
 
     def test_the_headline_counts_this_days_rides_that_still_need_a_driver(self):

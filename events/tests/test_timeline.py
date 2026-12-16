@@ -10,7 +10,12 @@ from accounts.models import MemberColor, Membership, Workspace
 from calendars.models import CalendarConnection
 
 from ..models import Event
-from ..timeline import contrast_ratio, text_color_for
+from ..timeline import (
+    build_day_timeline,
+    contrast_ratio,
+    family_members,
+    text_color_for,
+)
 
 NEW_YORK = ZoneInfo("America/New_York")
 
@@ -170,17 +175,65 @@ class DayTimelineTests(TestCase):
     def lane_items(self, timeline):
         return [item for lane in timeline["lanes"] for item in lane["items"]]
 
-    def test_unassigned_events_go_in_a_whole_family_lane(self):
-        self.event(
+    def test_whole_family_events_appear_in_each_members_lane(self):
+        event = self.event(
             "Picnic",
             datetime(2026, 10, 23, 12, tzinfo=NEW_YORK),
             datetime(2026, 10, 23, 14, tzinfo=NEW_YORK),
         )
         response = self.day("2026-10-23")
-        family_lane = response.context["timeline"]["lanes"][-1]
-        self.assertIsNone(family_lane["user"])
-        self.assertEqual(family_lane["items"][0]["event"].title, "Picnic")
-        self.assertContains(response, "All members")
+        lanes = response.context["timeline"]["lanes"]
+        self.assertEqual(
+            [lane["user"] for lane in lanes], [self.parent, self.admin, self.kid]
+        )
+        for user in (self.parent, self.admin, self.kid):
+            with self.subTest(user=user.username):
+                [item] = self.lane(response, user)["items"]
+                self.assertEqual(item["event"], event)
+                [slot] = next(
+                    lane["slots"]
+                    for lane in response.context["day"]["lanes"]
+                    if lane["user"] == user
+                )
+                self.assertEqual(slot["event"], event)
+        self.assertNotContains(response, '<span class="lane-name">All members</span>')
+        self.assertEqual(response.context["day"]["plans"], 1)
+        self.assertEqual(Event.objects.count(), 1)
+        self.assertFalse(event.participants.exists())
+
+    def test_whole_family_events_stay_in_their_own_family_lanes(self):
+        event = self.event(
+            "Picnic",
+            datetime(2026, 10, 23, 12, tzinfo=NEW_YORK),
+            datetime(2026, 10, 23, 14, tzinfo=NEW_YORK),
+        )
+        timeline = build_day_timeline(
+            [event],
+            family_members(Workspace.objects.all()),
+            datetime(2026, 10, 23, tzinfo=NEW_YORK),
+            datetime(2026, 10, 24, tzinfo=NEW_YORK),
+            NEW_YORK,
+            django_timezone.now(),
+        )
+        for lane in timeline["lanes"]:
+            with self.subTest(user=lane["user"].username):
+                expected = [] if lane["user"] == self.outsider else [event]
+                self.assertEqual([item["event"] for item in lane["items"]], expected)
+
+    def test_whole_family_overnight_event_appears_for_each_member_on_both_days(self):
+        event = self.event(
+            "Sleepover",
+            datetime(2026, 10, 23, 23, tzinfo=NEW_YORK),
+            datetime(2026, 10, 24, 1, tzinfo=NEW_YORK),
+        )
+        for date in ("2026-10-23", "2026-10-24"):
+            response = self.day(date)
+            for user in (self.parent, self.admin, self.kid):
+                with self.subTest(date=date, user=user.username):
+                    [item] = self.lane(response, user)["items"]
+                    self.assertEqual(item["event"], event)
+                    self.assertEqual(item["starts_before"], date == "2026-10-24")
+                    self.assertEqual(item["ends_after"], date == "2026-10-23")
 
     def test_google_events_go_in_the_connected_account_lane(self):
         connection = CalendarConnection.objects.create(

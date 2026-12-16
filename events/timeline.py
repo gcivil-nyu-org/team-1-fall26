@@ -195,13 +195,13 @@ def build_day_timeline(events, members, day_start, day_end, tz, now):
     for event in events:
         member_ids = lane_user_ids(event, lanes_by_user)
         # A whole-family plan is every member's own, so it never counts as a drive.
-        attendees[event.pk] = member_ids
         if is_whole_family(event):
-            attendees[event.pk] = [
+            member_ids = [
                 pk
                 for pk, lane in lanes_by_user.items()
                 if event.workspace_id in lane.get("workspace_ids", {event.workspace_id})
             ]
+        attendees[event.pk] = member_ids
         for pk in attendees[event.pk]:
             own_plans[pk].add(event.pk)
         if event.starts_at <= start and event.ends_at >= end:

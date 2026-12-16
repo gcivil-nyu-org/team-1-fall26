@@ -945,6 +945,8 @@ def event_list(request, workspace_id=None):
 
 def _day_timeline_context(request, workspaces, events, period, can_create):
     members = family_members(workspaces)
+    if not can_create:
+        members = [member for member in members if member["user"].pk == request.user.pk]
     tz = ZoneInfo(period["timezone"])
     # A page draws at most 100 plans; the rest are counted ("+N more").
     shown = list(events[: RENDER.plans_per_response])
