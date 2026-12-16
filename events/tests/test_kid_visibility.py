@@ -119,6 +119,90 @@ class KidEventVisibilityTests(TestCase):
         self.assertNotContains(response, "Date night")
         self.assertNotContains(response, "Work meeting")
 
+    def test_kid_day_shows_only_their_column_and_visible_plans(self):
+        self.client.force_login(self.kid)
+        for url in (
+            reverse("events:workspace_list", args=[self.workspace.pk]),
+            reverse("events:list"),
+        ):
+            with self.subTest(url=url):
+                response = self.client.get(
+                    url,
+                    {
+                        "view": "day",
+                        "date": self.family_dinner.starts_at.date().isoformat(),
+                        "timezone": "UTC",
+                    },
+                )
+                self.assertEqual(response.status_code, 200)
+                for view in ("timeline", "day"):
+                    self.assertEqual(
+                        [lane["user"] for lane in response.context[view]["lanes"]],
+                        [self.kid],
+                    )
+                self.assertSetEqual(
+                    {
+                        slot["event"].pk
+                        for slot in response.context["day"]["lanes"][0]["slots"]
+                    },
+                    {self.family_dinner.pk, self.kid_practice.pk, self.shared_trip.pk},
+                )
+                self.assertNotContains(response, "Date night")
+                self.assertNotContains(response, "Piano lesson")
+                self.assertNotContains(response, "Work meeting")
+                self.assertFalse(response.context["can_create"])
+
+    def test_kid_all_day_plan_only_lists_the_kid_in_the_calendar(self):
+        start = self.family_dinner.starts_at.replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        event = self.event("Family holiday", start)
+        Event.objects.filter(pk=event.pk).update(ends_at=start + timedelta(days=1))
+        self.client.force_login(self.kid)
+        response = self.client.get(
+            reverse("events:workspace_list", args=[self.workspace.pk]),
+            {"view": "day", "date": start.date().isoformat(), "timezone": "UTC"},
+        )
+        [item] = response.context["timeline"]["all_day"]
+        self.assertEqual(item["event"], event)
+        self.assertEqual([member["user"] for member in item["members"]], [self.kid])
+        self.assertContains(response, "Family holiday")
+
+    def test_parent_day_keeps_all_family_columns(self):
+        for user in (self.admin, self.parent):
+            with self.subTest(user=user.username):
+                self.client.force_login(user)
+                response = self.client.get(
+                    reverse("events:workspace_list", args=[self.workspace.pk]),
+                    {
+                        "view": "day",
+                        "date": self.family_dinner.starts_at.date().isoformat(),
+                        "timezone": "UTC",
+                    },
+                )
+                self.assertSetEqual(
+                    {lane["user"] for lane in response.context["day"]["lanes"]},
+                    {self.admin, self.parent, self.kid, self.kid2},
+                )
+                self.assertContains(response, "Date night")
+                self.assertTrue(response.context["can_create"])
+
+    def test_admin_in_another_family_still_gets_only_their_kid_column_here(self):
+        Workspace.objects.create(name="Another family", primary_admin=self.kid)
+        self.client.force_login(self.kid)
+        response = self.client.get(
+            reverse("events:workspace_list", args=[self.workspace.pk]),
+            {
+                "view": "day",
+                "date": self.family_dinner.starts_at.date().isoformat(),
+                "timezone": "UTC",
+            },
+        )
+        self.assertEqual(
+            [lane["user"] for lane in response.context["day"]["lanes"]], [self.kid]
+        )
+        self.assertFalse(response.context["can_create"])
+
     def test_kid_week_shows_only_their_row_and_plans(self):
         self.client.force_login(self.kid)
 
