@@ -152,7 +152,7 @@ def post_event(user, workspace, **overrides):
 class UnboundedCreationTests(TestCase):
     """Measured on a private server (see the report): 10,000 plans on one day made
     the day view 15 MB and 8.6 s, the dashboard 3 MB and 4 s; 20,000 checklists made
-    the checklist page 11 MB and 1.7 s. Only a parent can add plans or checklists, and
+    the checklist page 11 MB and 1.7 s. Anyone in a family can add plans, and
     removing the parent keeps their plans, so the family cannot undo it."""
 
     @classmethod
@@ -947,14 +947,11 @@ class ValueAbuseTests(TestCase):
             self.assertEqual(response.status_code, 200, title)
             self.assertFalse(Event.objects.filter(title=title).exists(), title)
 
-    def test_control_LOGIC_end_time_before_start_time_runs_past_midnight(self):
-        post_event(
-            self.parent,
-            self.workspace,
-            title="Late",
-            start_time="22:00",
-            end_time="01:00",
-        )
+    def test_control_LOGIC_past_midnight_only_with_an_end_date(self):
+        late = dict(title="Late", start_time="22:00", end_time="01:00")
+        post_event(self.parent, self.workspace, **late)
+        self.assertFalse(Event.objects.filter(title="Late").exists())
+        post_event(self.parent, self.workspace, **late, end_date="2027-03-02")
         event = Event.objects.get(title="Late")
         self.assertEqual(event.ends_at - event.starts_at, timedelta(hours=3))
 

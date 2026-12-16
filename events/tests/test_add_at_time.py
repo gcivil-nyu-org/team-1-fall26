@@ -66,10 +66,10 @@ class AddAtTimeTests(FamilyMixin, TestCase):
         )
         self.assertContains(response, 'aria-keyshortcuts="Shift+F10"')
 
-    def test_kids_get_no_add_menu_on_the_day_view(self):
+    def test_kids_get_the_add_menu_on_the_day_view(self):
         self.client.force_login(self.lucia)
         response = self.client.get(
             reverse("events:list"), {"view": "day", "date": "2026-10-27"}
         )
-        self.assertNotContains(response, "data-add-at")
-        self.assertNotContains(response, "aria-keyshortcuts")
+        self.assertContains(response, f'data-add-at="{self.create_url}?date=2026-10-27')
+        self.assertContains(response, "aria-keyshortcuts")

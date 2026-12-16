@@ -31,9 +31,9 @@ from syncmily.ratelimit import allow, too_many_requests
 from syncmily.safety import Params, enforce_quota
 
 from .access import (
-    caregiver_workspace_or_deny,
     family_events,
     family_workspaces,
+    is_caregiver,
     manageable_event_or_deny,
 )
 from .ai_forms import AIEventSuggestionForm
@@ -82,6 +82,10 @@ class StaleEdit(Exception):
     """The row changed after the edit page was loaded."""
 
 
+class AlreadySaved(Exception):
+    """A kid sent the form of an event that exists already."""
+
+
 def _event_write_limited(request):
     """A 429 response when this person saves plans too fast, else None. The write
     limits count every save, edit, delete and time change, and run before the quota
@@ -122,6 +126,24 @@ def _saves_nothing_new(current, edited, participants):
     }
 
 
+def _checks_a_kid_may_see(user, checks):
+    """The travel checks that name no plan this kid can't open."""
+    others = {
+        event.pk
+        for check in checks
+        for event in (check.previous_event, check.next_event)
+        if event.pk
+    }
+    visible = set(
+        family_events(user).filter(pk__in=others).values_list("pk", flat=True)
+    )
+    return [
+        check
+        for check in checks
+        if {check.previous_event.pk, check.next_event.pk} - {None} <= visible
+    ]
+
+
 def _usable_zone(name, *moments):
     """The zone name when every moment can be shown there, else "UTC". A plan near
     year 9999 cannot be written on the clock of a zone ahead of UTC."""
@@ -155,9 +177,13 @@ def create_event(request, workspace_id=None):
     if workspace_id is not None:
         if not request.user.is_authenticated:
             return redirect_to_login(request.get_full_path(), reverse("accounts:login"))
-        workspace = caregiver_workspace_or_deny(request.user, workspace_id)
+        # Anyone in the family can add a plan, kids included.
+        workspace = get_object_or_404(family_workspaces(request.user), pk=workspace_id)
         sync_active_workspace(request, workspace)
     can_save = workspace is not None
+    by_kid = can_save and not is_caregiver(request.user, workspace)
+    # The AI suggestion and the photo scan stay with the parents.
+    can_use_helpers = can_save and not by_kid
     action = (
         Params(request.POST).choice(
             "action", ("save", "preview", "generate_suggestion"), default="preview"
@@ -167,7 +193,9 @@ def create_event(request, workspace_id=None):
     )
     saving = action == "save"
 
-    if action in ("generate_suggestion", "save") and not can_save:
+    if action == "save" and not can_save:
+        raise PermissionDenied
+    if action == "generate_suggestion" and not can_use_helpers:
         raise PermissionDenied
     if saving:
         limited = _event_write_limited(request)
@@ -249,6 +277,7 @@ def create_event(request, workspace_id=None):
         initial=initial,
         user=request.user,
         workspace=workspace,
+        by_kid=by_kid,
     )
     event_details = None
     travel_checks = []
@@ -260,6 +289,8 @@ def create_event(request, workspace_id=None):
             event_details,
             form.cleaned_data["participants"],
         )
+        if by_kid:
+            travel_checks = _checks_a_kid_may_see(request.user, travel_checks)
         if saving:
             try:
                 submission_id = form.creation_submission_id()
@@ -278,6 +309,10 @@ def create_event(request, workspace_id=None):
                             created_by=request.user,
                             workspace=workspace,
                         ).exists()
+                        if already_saved and by_kid:
+                            # Only parents change saved plans, so sending the same
+                            # form again must not undo what a parent changed since.
+                            raise AlreadySaved
                         if not already_saved:
                             day, zone = _local_day(event_details)
                             enforce_quota(workspace, "events_per_day", day=day, tz=zone)
@@ -306,6 +341,19 @@ def create_event(request, workspace_id=None):
                             },
                         )
                         saved_event.participants.set(form.cleaned_data["participants"])
+                except AlreadySaved:
+                    messages.info(
+                        request,
+                        "This event is already saved. Ask a parent to change it.",
+                    )
+                    event = (
+                        family_events(request.user)
+                        .filter(submission_id=submission_id, workspace=workspace)
+                        .first()
+                    )
+                    if event is None:
+                        return redirect("accounts:dashboard")
+                    return _back_to_event(event, timezone_name)
                 except ValidationError as error:
                     form.add_error(None, error.messages)
                 except DatabaseError:
@@ -337,6 +385,7 @@ def create_event(request, workspace_id=None):
             "event_details": event_details,
             "timezone_name": timezone_name,
             "can_save": can_save,
+            "can_use_helpers": can_use_helpers,
             "workspace": workspace,
             "workspace_url": (
                 reverse("accounts:workspace_detail", args=[workspace.pk])
@@ -348,10 +397,10 @@ def create_event(request, workspace_id=None):
                 if workspace
                 else reverse("events:create")
             ),
-            "ocr_enabled": can_save and ocr_available(),
+            "ocr_enabled": can_use_helpers and ocr_available(),
             "ocr_scan_url": (
                 reverse("events:scan_ocr", args=[workspace.pk])
-                if can_save and ocr_available()
+                if can_use_helpers and ocr_available()
                 else ""
             ),
             "travel_checks": travel_checks,
@@ -888,7 +937,8 @@ def event_list(request, workspace_id=None):
         # New sign-ups land here before they have a family; the page says what to do.
         "has_family": bool(workspaces),
         "timezone_name": timezone.get_current_timezone_name(),
-        "can_create": (
+        "can_create": bool(workspaces),
+        "is_parent": (
             caregiver_workspaces.filter(
                 pk__in=[family.pk for family in workspaces]
             ).exists()
@@ -900,7 +950,7 @@ def event_list(request, workspace_id=None):
         ),
     }
     # A kid always sees the weekend, as on their dashboard; parents choose.
-    weekends = not context["can_create"] or show_weekends(request)
+    weekends = not context["is_parent"] or show_weekends(request)
     if form.is_valid():
         period = form.cleaned_data
         events = accessible_events.filter(ends_at__gt=period["starts_at"])
@@ -981,7 +1031,7 @@ def event_list(request, workspace_id=None):
             next_url=f"?{context['next_query']}" if "next_query" in context else None,
             today_url=f"?view={period['view']}&{context['timezone_query']}",
             is_current=context.get("is_current", False),
-            weekends_toggle=context["can_create"],
+            weekends_toggle=context["is_parent"],
         )
     if form.is_valid() and form.cleaned_data["view"] == "month":
         # The grid draws three plans a day, so only the fetch needs a cap.
@@ -1003,7 +1053,7 @@ def event_list(request, workspace_id=None):
                 workspaces,
                 events.prefetch_related("participants"),
                 period,
-                context["can_create"],
+                context["is_parent"],
             )
         )
     page = Paginator(events.prefetch_related("participants"), 20).get_page(
@@ -1015,9 +1065,9 @@ def event_list(request, workspace_id=None):
     return render(request, "events/event_list.html", context)
 
 
-def _day_timeline_context(request, workspaces, events, period, can_create):
+def _day_timeline_context(request, workspaces, events, period, is_parent):
     members = family_members(workspaces)
-    if not can_create:
+    if not is_parent:
         members = [member for member in members if member["user"].pk == request.user.pk]
     tz = ZoneInfo(period["timezone"])
     # A page draws at most 100 plans; the rest are counted ("+N more").
@@ -1034,7 +1084,7 @@ def _day_timeline_context(request, workspaces, events, period, can_create):
     color_workspace = workspaces[0] if len(workspaces) == 1 else None
     return {
         "timeline": timeline,
-        "day": vertical_day(timeline, tz, parent_view=can_create),
+        "day": vertical_day(timeline, tz, parent_view=is_parent),
         "more_plans": more,
         "week_query": urlencode(
             {

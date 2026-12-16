@@ -14,7 +14,7 @@
 
     <div class="layout-form">
     <div class="event-create-column" data-event-mode-shell>
-        {% if can_save and not is_edit %}
+        {% if can_use_helpers and not is_edit %}
             <section class="panel ai-suggestion-panel" aria-labelledby="ai-heading">
                 <h2 id="ai-heading"{% if not ai_suggestion_generated and not form.is_bound %} data-autofocus tabindex="-1"{% endif %}>Create an event with AI</h2>
                 {% if ai_enabled %}
@@ -69,7 +69,7 @@
         <div
             class="event-mode-panel"
             id="panel-manual-entry"
-            {% if can_save and not is_edit %}role="tabpanel" aria-labelledby="tab-manual-entry" data-event-tabpanel="manual"{% endif %}>
+            {% if can_use_helpers and not is_edit %}role="tabpanel" aria-labelledby="tab-manual-entry" data-event-tabpanel="manual"{% endif %}>
             <form class="panel event-form" data-event-form id="event-form" method="post" action="{{ form_url }}"{% if ai_suggestion_generated or form.is_bound %} data-show-first{% endif %}{% if is_edit and event %} data-event-resource="{{ event.pk }}" data-event-schedule-url="{{ event_schedule_url }}"{% endif %}>
                 {% csrf_token %}
                 {% for field in form.hidden_fields %}{{ field }}{% endfor %}
@@ -97,7 +97,7 @@
             </div>
         {% endif %}
         {% if not can_save %}
-            <p class="notice">You can try this form here. To save an event, choose a workspace where you’re a parent.</p>
+            <p class="notice">You can try this form here. To save an event, choose a workspace first.</p>
         {% endif %}
 
         <div class="field field-title">
@@ -123,6 +123,7 @@
                     <label for="{{ form.end_time.id_for_label }}">Ends</label>
                     {{ form.end_time }}
                     {{ form.end_time.errors }}
+                    <ul class="errorlist" data-end-time-error role="alert" hidden><li>{{ form.end_time_help }}</li></ul>
                 </div>
             </div>
             <div class="end-date-toggle-row">
@@ -219,10 +220,11 @@
                 <div class="field check-field field-ride-toggle" data-ride-section{% if not form.shows_ride %} hidden{% endif %}>
                     <div class="check">
                         {{ form.requires_transport }}
-                        <label for="{{ form.requires_transport.id_for_label }}">Someone needs a ride<small>Choose who drives members there and back.</small></label>
+                        <label for="{{ form.requires_transport.id_for_label }}">Someone needs a ride<small>{% if form.by_kid %}A parent chooses who drives.{% else %}Choose who drives members there and back.{% endif %}</small></label>
                     </div>
                     {{ form.requires_transport.errors }}
                 </div>
+                {% if form.dropoff_driver %}
                 <div class="progressive-drivers" data-progressive-drivers {% if not form.requires_transport.value and not form.dropoff_driver.errors and not form.pickup_driver.errors %}hidden{% endif %}>
                     <div class="grid2">
                         <div class="field">
@@ -237,6 +239,7 @@
                         </div>
                     </div>
                 </div>
+                {% endif %}
             {% endif %}
         </div>
 
@@ -289,7 +292,7 @@
         </form>
         </div>
 
-        {% if can_save and not is_edit %}
+        {% if can_use_helpers and not is_edit %}
         {% if ocr_scan_url %}
         <section
             class="panel event-mode-panel ocr-scan-panel"

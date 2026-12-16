@@ -495,11 +495,14 @@ class WeekPageTests(TestCase):
         with self.assertNumQueries(len(one_event)):
             self.client.get(self.url)
 
-    def test_kid_keeps_the_kid_dashboard_and_gets_no_add_button(self):
+    def test_kid_keeps_the_kid_dashboard_and_gets_the_add_button(self):
         self.client.force_login(self.kid)
         response = self.client.get(self.url)
         self.assertTemplateUsed(response, "accounts/kid_dashboard.html")
-        self.assertNotContains(response, "add-btn")
+        self.assertContains(response, "add-btn", count=1)
+        self.assertContains(
+            response, reverse("events:workspace_create", args=[self.workspace.pk])
+        )
 
     def test_parent_shell_has_add_event_and_one_current_nav_item(self):
         response = self.client.get(self.url)

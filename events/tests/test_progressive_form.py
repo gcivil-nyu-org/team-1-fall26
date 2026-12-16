@@ -302,7 +302,7 @@ class ProgressiveEventFormTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(
             response,
-            "To save an event, choose a workspace where you’re a parent.",
+            "To save an event, choose a workspace first.",
         )
 
     def test_review_panel_exposes_live_sync_markers_and_cancelling_edit_does_not_save(

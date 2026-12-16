@@ -22,6 +22,13 @@ def family_workspaces(user, *, caregivers_only=False):
     return Workspace.objects.filter(Q(primary_admin=user) | membership).distinct()
 
 
+def is_caregiver(user, workspace):
+    """True for the primary admin and the parents of this family."""
+    return (
+        family_workspaces(user, caregivers_only=True).filter(pk=workspace.pk).exists()
+    )
+
+
 def caregiver_workspace_or_deny(user, workspace_id):
     """The family a parent manages, for a page only parents may use.
 
@@ -30,11 +37,7 @@ def caregiver_workspace_or_deny(user, workspace_id):
     "no access" rather than a broken link (#192).
     """
     workspace = get_object_or_404(family_workspaces(user), pk=workspace_id)
-    if (
-        not family_workspaces(user, caregivers_only=True)
-        .filter(pk=workspace.pk)
-        .exists()
-    ):
+    if not is_caregiver(user, workspace):
         raise PermissionDenied("Only parents can do this.")
     return workspace
 

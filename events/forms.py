@@ -98,10 +98,22 @@ def _exists(naive, zone):
     return round_trip.replace(tzinfo=None) == naive
 
 
-def _overnight_end_day(day, start_time, end_time):
-    if start_time is not None and end_time is not None and end_time < start_time:
-        return day + timedelta(days=1)
-    return None
+END_TIME_ERROR = "End time must be later than start time."
+# The form has a box for a plan that runs past midnight; it is never guessed.
+END_TIME_HELP = (
+    f"{END_TIME_ERROR} If it ends on another day, tick “Ends on another day” "
+    "and choose the date."
+)
+
+
+def _ends_too_early(day, start_time, end_day, end_time):
+    """True when a plan that starts and ends on one day has no time in it."""
+    return (
+        end_day == day
+        and start_time is not None
+        and end_time is not None
+        and end_time <= start_time
+    )
 
 
 def _wall_clock_to_aware(day, wall_time, zone):
@@ -155,10 +167,9 @@ class EventWorkspaceForm(EventTimezoneForm):
     def __init__(self, *args, user, **kwargs):
         super().__init__(*args, **kwargs)
 
-        self.fields["workspace"].queryset = family_workspaces(
-            user,
-            caregivers_only=True,
-        ).order_by("name", "pk")
+        self.fields["workspace"].queryset = family_workspaces(user).order_by(
+            "name", "pk"
+        )
 
     @classmethod
     def from_query(cls, query, *, user):
@@ -463,12 +474,12 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
     def clean_end_date(self):
         return self._clean_bounded_date("end_date")
 
-    def _refuse_silent_shortening(self, event_date, end_day, cleaned_data):
+    def _refuse_silent_shortening(self, event_date, cleaned_data):
         """Stop a blank end date from quietly cutting a multi-day plan short (#219).
 
         Unticking "Ends on another day" clears the end date, and a blank end date
-        means "same day" (or "next day" when the end time is earlier). On an edit
-        that would drop days the plan used to cover, so ask before saving.
+        means "same day". On an edit that would drop days the plan used to cover, so
+        ask before saving.
         """
         if (
             self.instance is None
@@ -480,17 +491,15 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
         stored_start = localtime_or_utc(self.instance.starts_at, zone).date()
         stored_end = localtime_or_utc(self.instance.ends_at, zone).date()
         stored_span = (stored_end - stored_start).days
-        new_span = ((end_day or event_date) - event_date).days
-        if new_span >= stored_span:
+        if stored_span <= 0:
             return
 
         self.end_day_shortened = True
-        new_end = end_day or event_date
         self.add_error(
             "end_date",
             f"This plan ends on {stored_end:%a} {stored_end.day} {stored_end:%b}. "
             "Choose the day it ends, or tick the box below to end it on "
-            f"{new_end:%a} {new_end.day} {new_end:%b}.",
+            f"{event_date:%a} {event_date.day} {event_date:%b}.",
         )
 
     def _settle_place(self, cleaned_data):
@@ -616,7 +625,10 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
     def meeting_platforms(self):
         return meetings.PLATFORM_NAMES
 
-    def __init__(self, *args, user=None, workspace=None, instance=None, **kwargs):
+    def __init__(
+        self, *args, user=None, workspace=None, instance=None, by_kid=False, **kwargs
+    ):
+        self.by_kid = by_kid
         self.clears = ""
         self.needs_clear_consent = False
         self.instance = instance
@@ -664,6 +676,9 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
         if workspace is not None:
             driver_form = EventDriverForm(instance=Event(workspace=workspace))
             self.fields.update(driver_form.fields)
+            if by_kid:
+                # A kid can ask for a ride; which adult drives is up to the parents.
+                del self.fields["dropoff_driver"], self.fields["pickup_driver"]
             self.order_fields(self.field_order)
 
         self.fields["participants"].queryset = event_participants(workspace)
@@ -685,6 +700,20 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
         if instance is None:
             self.fields.pop("version")
 
+    def clean_participants(self):
+        """A kid plans for themselves, with or without others: kids can't see plans
+        they aren't part of, so the event would vanish as soon as it was saved."""
+        people = self.cleaned_data["participants"]
+        if self.by_kid and people and self.user not in people:
+            raise forms.ValidationError(
+                "Include yourself, or pick nobody to include all members."
+            )
+        return people
+
+    def end_time_help(self):
+        """The same words the page's script shows before anything is sent."""
+        return END_TIME_HELP
+
     def creation_submission_id(self):
         submission = signing.loads(
             self.cleaned_data["submission_token"], salt="events.create", max_age=86400
@@ -704,20 +733,22 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
 
         if event_date is not None and timezone_name is not None:
             zone = ZoneInfo(timezone_name)
-            end_day = cleaned_data.get("end_date")
+            # No end date means the same day: a plan past midnight has to say so.
+            end_day = cleaned_data.get("end_date") or event_date
             start_time = cleaned_data.get("start_time")
             end_time = cleaned_data.get("end_time")
 
-            # An end time earlier than the start with no end date means the
-            # event runs past midnight.
-            if end_day is None:
-                end_day = _overnight_end_day(event_date, start_time, end_time)
-
-            self._refuse_silent_shortening(event_date, end_day, cleaned_data)
+            if "end_date" in self.errors:
+                # The day it ends is already marked; don't blame the time as well.
+                pass
+            elif _ends_too_early(event_date, start_time, end_day, end_time):
+                self.add_error("end_time", END_TIME_HELP)
+            else:
+                self._refuse_silent_shortening(event_date, cleaned_data)
 
             for time_field, timestamp_field, day in (
                 ("start_time", "starts_at", event_date),
-                ("end_time", "ends_at", end_day or event_date),
+                ("end_time", "ends_at", end_day),
             ):
                 event_time = cleaned_data.get(time_field)
 
@@ -867,6 +898,7 @@ class EventForm(SafeFormMixin, EventTimezoneForm):
                     ends_at=event.ends_at,
                     participants=list(participants) if participants else [],
                     exclude_event_id=exclude_event_id,
+                    viewer=self.user if self.by_kid else None,
                 )
                 if conflict_message is not None:
                     self.overlap_conflict = True
@@ -999,17 +1031,11 @@ class EventTimeForm(forms.Form):
             starts_at = _wall_clock_to_aware(
                 cleaned["starts_date"], cleaned["starts_time"], self.zone
             )
-            end_day = cleaned["ends_date"]
-            if end_day == cleaned["starts_date"]:
-                end_day = (
-                    _overnight_end_day(
-                        end_day, cleaned["starts_time"], cleaned["ends_time"]
-                    )
-                    or end_day
-                )
-            ends_at = _wall_clock_to_aware(end_day, cleaned["ends_time"], self.zone)
+            ends_at = _wall_clock_to_aware(
+                cleaned["ends_date"], cleaned["ends_time"], self.zone
+            )
             if ends_at <= starts_at:
-                raise forms.ValidationError("The end has to be after the start.")
+                raise forms.ValidationError(END_TIME_ERROR)
             validate_event_window(starts_at, ends_at, self.zone)
         except (OverflowError, ValueError):
             raise forms.ValidationError("Choose a start and end time.") from None

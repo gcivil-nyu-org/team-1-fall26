@@ -478,7 +478,7 @@ class ChecklistPageTests(FamilyMixin, TestCase):
             response, reverse("checklists:item_add", args=[self.checklist.pk])
         )
 
-    def test_kids_can_tick_but_not_manage(self):
+    def test_kids_change_items_but_not_the_list(self):
         self.client.force_login(self.lucia)
         response = self.client.get(
             reverse("checklists:detail", args=[self.checklist.pk])
@@ -487,10 +487,14 @@ class ChecklistPageTests(FamilyMixin, TestCase):
         self.assertContains(
             response, reverse("checklists:item_toggle", args=[self.item.pk])
         )
+        for name, pk in (
+            ("item_add", self.checklist.pk),
+            ("item_edit", self.item.pk),
+            ("item_delete", self.item.pk),
+        ):
+            self.assertContains(response, reverse(f"checklists:{name}", args=[pk]))
+        self.assertNotContains(response, "Edit list")
         self.assertNotContains(response, "Delete list")
-        self.assertNotContains(
-            response, reverse("checklists:item_add", args=[self.checklist.pk])
-        )
 
     def test_forms(self):
         self.client.force_login(self.ana)

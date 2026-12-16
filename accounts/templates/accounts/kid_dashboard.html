@@ -1,6 +1,7 @@
 {% extends 'events/_paint_page.html' %}
 {% load tz paint %}
 {% block title %}{{ request.user|person }}’s week | Syncmily{% endblock %}
+{% block add_event_query %}{% if create_query %}?{{ create_query }}{% endif %}{% endblock %}
 {% block content %}
 {% timezone timezone_name %}
     {% include 'events/_flashes.html' %}
@@ -76,9 +77,6 @@
                 <li data-hue="{{ member.hue }}"{% if member.custom_color %} style="--hue: {{ member.custom_color }}"{% endif %}><span class="dot" aria-hidden="true">{{ member.user|initial }}</span><span translate="no">{% if member.user == request.user %}You{% else %}{{ member.user|person }}{% endif %}</span></li>
             {% endfor %}
         </ul>
-
-        <h2>Checklists</h2>
-        <p class="kid-more"><a href="{% url 'checklists:list' workspace.pk %}">Open the family checklists</a> to see what needs doing and tick things off.</p>
     </div>
     {% include "accounts/_my_day.html" %}
 {% endtimezone %}

@@ -60,15 +60,17 @@ class EventFormTests(SimpleTestCase):
         self.assertFalse(form.is_valid())
         self.assertIn("title", form.errors)
 
-    def test_end_time_must_be_after_start_time(self):
-        for end_time in ("15:30",):
+    def test_end_time_must_be_later_than_start_time(self):
+        for end_time in ("15:30", "13:30"):
             with self.subTest(end_time=end_time):
                 data = {**self.event_data, "end_time": end_time}
                 form = EventForm(data=data)
 
                 self.assertFalse(form.is_valid())
-                self.assertEqual(
-                    form.errors["end_time"], ["End time must be after start time."]
+                self.assertEqual(len(form.errors["end_time"]), 1)
+                self.assertIn(
+                    "End time must be later than start time.",
+                    form.errors["end_time"][0],
                 )
 
     def test_invalid_dates_and_times(self):
@@ -512,9 +514,7 @@ class WorkspaceEventTests(TestCase):
         user = get_user_model().objects.create_user(username="no_workspace")
         self.client.force_login(user)
         response = self.client.get(reverse("events:choose_workspace"))
-        self.assertContains(
-            response, "You need to be a primary admin or an accepted parent"
-        )
+        self.assertContains(response, "You need to be in a family to add events.")
         self.client.logout()
         self.assertEqual(
             self.client.get(reverse("events:choose_workspace")).status_code, 302
@@ -866,22 +866,24 @@ class FamilyEventTests(TestCase):
             )
             self.assertNotContains(response, self.data["title"])
 
-    def test_kid_cannot_create_even_with_global_model_permission(self):
-        self.kid.user_permissions.add(
-            Permission.objects.get(
-                content_type__app_label="events", codename="add_event"
+    def test_global_model_permission_gives_a_kid_nothing_extra(self):
+        self.save_event([])
+        event = Event.objects.get()
+        for codename in ("change_event", "delete_event"):
+            self.kid.user_permissions.add(
+                Permission.objects.get(
+                    content_type__app_label="events", codename=codename
+                )
             )
-        )
-        token = self.token()
         self.client.force_login(self.kid)
-        self.assertEqual(self.client.get(self.create_url).status_code, 403)
-        self.assertEqual(
-            self.client.post(
-                self.create_url, {**self.data, "submission_token": token}
-            ).status_code,
-            403,
-        )
-        self.assertFalse(Event.objects.exists())
+        for name in ("events:edit", "events:delete"):
+            with self.subTest(name=name):
+                url = reverse(name, args=[event.pk])
+                self.assertEqual(self.client.get(url).status_code, 403)
+                self.assertEqual(
+                    self.client.post(url, {"action": "delete"}).status_code, 403
+                )
+        self.assertTrue(Event.objects.filter(pk=event.pk).exists())
 
     def test_other_families_and_pending_members_cannot_view_events(self):
         self.save_event([self.kid.pk])
@@ -913,14 +915,24 @@ class FamilyEventTests(TestCase):
         self.assertEqual(self.client.get(self.create_url).status_code, 404)
         self.assertEqual(self.client.get(self.list_url).status_code, 404)
 
-    def test_parent_changed_to_kid_cannot_submit_open_form(self):
+    def test_parent_changed_to_kid_submits_an_open_form_as_a_kid(self):
         token = self.token()
         Membership.objects.filter(user=self.parent).update(role=Membership.Role.KID)
         response = self.client.post(
-            self.create_url, {**self.data, "submission_token": token}
+            self.create_url,
+            {
+                **self.data,
+                "submission_token": token,
+                "transport_mode": "driving",
+                "requires_transport": "on",
+                "dropoff_driver": self.admin.pk,
+            },
         )
-        self.assertEqual(response.status_code, 403)
-        self.assertFalse(Event.objects.exists())
+        self.assertEqual(response.status_code, 302)
+        event = Event.objects.get()
+        # Choosing who drives is a parent's job, whatever the old page still offers.
+        self.assertTrue(event.requires_transport)
+        self.assertIsNone(event.dropoff_driver)
 
     def test_retry_with_same_token_updates_the_saved_event(self):
         token = self.token()
@@ -974,10 +986,7 @@ class FamilyEventTests(TestCase):
                     dashboard, reverse("events:detail", args=[event.pk])
                 )
                 self.assertContains(dashboard, self.list_url)
-                if user == self.parent:
-                    self.assertContains(dashboard, self.create_url)
-                else:
-                    self.assertNotContains(dashboard, self.create_url)
+                self.assertContains(dashboard, self.create_url)
 
     def test_parent_can_choose_member_workspace(self):
         response = self.client.get(

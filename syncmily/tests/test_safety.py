@@ -938,8 +938,12 @@ class SmallHelperTests(SimpleTestCase):
             datetime(2100, 12, 31, 22, tzinfo=ny), datetime(2100, 12, 31, 23, tzinfo=ny)
         )
         refused = [
-            (start, start, "End time must be after start time."),
-            (start, start - timedelta(hours=1), "End time must be after start time."),
+            (start, start, "End time must be later than start time."),
+            (
+                start,
+                start - timedelta(hours=1),
+                "End time must be later than start time.",
+            ),
             (
                 start,
                 start + timedelta(days=90, minutes=1),

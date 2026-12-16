@@ -396,7 +396,7 @@ class SecurityEventLoggingTests(LogBase):
         """GAP4-LOG-012 / V16.3.2: a kid opening parent-only routes is refused; log it."""
         client = self.client_for(self.kid)
         routes = [
-            reverse("events:workspace_create", args=[self.ws.pk]),
+            reverse("checklists:create", args=[self.ws.pk]),
             reverse("accounts:workspace_detail", args=[self.ws.pk]),
         ]
         for url in routes:

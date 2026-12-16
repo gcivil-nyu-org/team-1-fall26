@@ -315,7 +315,7 @@ class SecurityEventLogging(Gap4Base):
 
         def kid_route():
             self.signed_in(kid).get(
-                reverse("events:workspace_create", args=[self.ws.pk])
+                reverse("accounts:manage_members", args=[self.ws.pk])
             )
 
         def limiter():

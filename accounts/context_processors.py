@@ -38,7 +38,7 @@ def _shell(request):
         me = next((member for member in members if member["user"].pk == user.pk), None)
         # Individual colors in the Colors menu, on every page.
         color_members = editable_members(user, workspace, members)
-    can_create = (
+    is_parent = (
         bool(workspace)
         and family_workspaces(user, caregivers_only=True)
         .filter(pk=workspace.pk)
@@ -46,7 +46,7 @@ def _shell(request):
     )
     palette = workspace.palette if workspace else Workspace.Palette.PRIMARIES
     palette_url, palette_title = None, "Overall colors"
-    if can_create:
+    if is_parent:
         palette_url = reverse("accounts:set_palette", args=[workspace.pk])
     elif workspace:
         # Kids choose from the same presets, but only for their own screens.
@@ -105,16 +105,17 @@ def _shell(request):
         "checklists_url": (
             reverse("checklists:list", args=[workspace.pk]) if workspace else None
         ),
-        # Only the primary admin has a Members page today; everyone else sees the others
-        # on the week, so they get no Members tab rather than a second Calendar (#224).
+        # Only the primary admin has a Family page today; everyone else sees the others
+        # on the week, so they get no Family tab rather than a second Calendar (#224).
         "family_url": (
             reverse("accounts:workspace_detail", args=[workspace.pk])
             if family and family["is_primary_admin"]
             else None
         ),
+        # Everyone in the family can add a plan, kids too.
         "add_event_url": (
             reverse("events:workspace_create", args=[workspace.pk])
-            if can_create
+            if workspace
             else None
         ),
         "palette": palette,

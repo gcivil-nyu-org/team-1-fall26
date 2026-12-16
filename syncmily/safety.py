@@ -622,7 +622,7 @@ def validate_event_window(starts_at, ends_at, tz=None):
         raise out_of_range
     if ends_at <= starts_at:
         raise ValidationError(
-            "End time must be after start time.", code="end_before_start"
+            "End time must be later than start time.", code="end_before_start"
         )
     if ends_at - starts_at > timedelta(days=limits.QUOTAS.event_max_days):
         raise ValidationError(

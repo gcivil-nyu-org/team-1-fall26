@@ -377,9 +377,7 @@ class ManyFamiliesTests(FamilyCase):
         )
         expected = {self.home: 200, self.school: 403, self.friends: 200}
         for workspace, status in expected.items():
-            page = self.browser.get(
-                reverse("events:workspace_create", args=[workspace.pk])
-            )
+            page = self.browser.get(reverse("checklists:create", args=[workspace.pk]))
             self.assertEqual(page.status_code, status, workspace.name)
             # Only the family they run lets them manage members.
             members = self.browser.get(

@@ -266,8 +266,13 @@ class DateBoundsTests(Base):
 
 
 class OvernightTests(Base):
-    def test_blank_end_date_with_earlier_end_time_means_next_day(self):
+    def test_blank_end_date_with_earlier_end_time_is_refused(self):
         form = self.form("2026-12-01", "22:00", "02:00")
+        self.assertFalse(form.is_valid())
+        self.assertIn("End time must be later", form.errors["end_time"][0])
+
+    def test_explicit_next_day_is_accepted(self):
+        form = self.form("2026-12-01", "22:00", "02:00", end_date="2026-12-02")
         self.assertTrue(form.is_valid(), form.errors)
         self.assertEqual(form.event.ends_at - form.event.starts_at, timedelta(hours=4))
 

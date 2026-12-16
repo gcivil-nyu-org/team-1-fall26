@@ -209,7 +209,8 @@ class MultiWorkspaceTests(TestCase):
         dash_a = self.client.get(reverse("accounts:dashboard"))
         self.assertTemplateUsed(dash_a, "accounts/parent_dashboard.html")
 
-        # In Gamma (Kid), parent_a gets kid dashboard and cannot create events there.
+        # In Gamma (Kid), parent_a gets the kid dashboard: plans can be added there,
+        # lists can't be started.
         self.client.post(
             reverse("accounts:switch_workspace"),
             {"workspace_id": str(self.ws_c.pk)},
@@ -219,6 +220,12 @@ class MultiWorkspaceTests(TestCase):
         self.assertEqual(
             self.client.get(
                 reverse("events:workspace_create", args=[self.ws_c.pk])
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("checklists:create", args=[self.ws_c.pk])
             ).status_code,
             403,
         )
