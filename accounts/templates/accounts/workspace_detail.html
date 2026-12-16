@@ -1,6 +1,6 @@
 {% extends 'events/_paint_page.html' %}
-{% load paint %}
-{% block title %}{{ workspace.name }} | Syncmily{% endblock %}
+{% load paint static %}
+{% block title %}{{ workspace.name }} members | Syncmily{% endblock %}
 {% block content %}
     {% include 'events/_flashes.html' %}
     <div class="head">
@@ -8,19 +8,21 @@
         <span class="span">{{ family|length }} member{{ family|length|pluralize }}{% if pending %}, {{ pending|length }} invited{% endif %}</span>
         <div class="head-tools">
             <a class="btn btn-quiet" href="{% url 'events:workspace_list' workspace.pk %}?view=upcoming">See what’s coming up</a>
+            <a class="btn" href="{% url 'accounts:manage_members' workspace.pk %}"><span aria-hidden="true">+</span> Add member</a>
         </div>
     </div>
     <div class="split">
         <div class="stack">
             <section class="panel" aria-labelledby="members-heading">
-                <h2 id="members-heading" class="sr-only">Members</h2>
+                <h2 id="members-heading">Members</h2>
                 {% include 'accounts/_family_rows.html' %}
             </section>
-            <section class="panel" aria-labelledby="home-heading">
-                <h2 id="home-heading">Home</h2>
-                <p class="span">{% if workspace.has_home %}{{ workspace.home_location }}. Trips on subway and bus events can start here.{% else %}Set your home so subway and bus trips can start there.{% endif %}</p>
-                <a class="btn btn-quiet" href="{% url 'accounts:family_home' workspace.pk %}">{% if workspace.has_home %}Change home{% else %}Set family home{% endif %}</a>
-            </section>
+            {% if pending %}
+                <section class="panel" aria-labelledby="pending-heading">
+                    <h2 id="pending-heading">Pending invites</h2>
+                    {% include 'accounts/_pending_rows.html' %}
+                </section>
+            {% endif %}
             {% if color_members %}
                 <section class="panel" aria-labelledby="colours-heading">
                     <h2 id="colours-heading">Colours</h2>
@@ -64,18 +66,19 @@
                         <form method="post" action="{% url 'calendars:google_disconnect' %}" data-confirm="Plans imported from Google Calendar leave the schedule. You can connect again later." data-confirm-title="Disconnect Google Calendar?">{% csrf_token %}<button class="btn btn-quiet" type="submit">Disconnect Google Calendar</button></form>
                     </div>
                 {% else %}
-                    <p class="span">Bring the events already in your Google Calendar into the family schedule. Syncmily only asks to read your events. <a href="{% url 'privacy' %}">How Syncmily uses Google data</a></p>
-                    {% if google_unfinished %}<p class="note" role="status"><b>Didn’t finish connecting?</b> If Google showed “Access blocked” or another error, nothing was connected and your family’s plans haven’t changed. Try again later or with another Google account. You can still add plans here yourself.</p>{% endif %}
+                    <p class="span">Bring the events already in your Google Calendar into the shared schedule. Syncmily only asks to read your events. <a href="{% url 'privacy' %}">How Syncmily uses Google data</a></p>
+                    {% if google_unfinished %}<p class="note" role="status"><b>Didn’t finish connecting?</b> If Google showed “Access blocked” or another error, nothing was connected and the plans here haven’t changed. Try again later or with another Google account. You can still add plans here yourself.</p>{% endif %}
                     <form class="actions start" method="post" action="{% url 'calendars:google_connect' workspace.pk %}">{% csrf_token %}<button class="btn btn-quiet" type="submit">Connect Google Calendar</button></form>
                 {% endif %}
             </section>
         </div>
         <aside class="stack">
-            <section class="panel" aria-labelledby="invite-heading">
-                <h2 id="invite-heading">Invite someone</h2>
-                <p class="span lede-s">They get an email with a link to join {{ workspace.name }}.</p>
-                {% include 'accounts/_invite_form.html' with form=invite_form %}
+            <section class="panel" aria-labelledby="home-heading">
+                <h2 id="home-heading">Home</h2>
+                <p class="span">{% if workspace.has_home %}{{ workspace.home_location }}. Trips on subway and bus events can start here.{% else %}Set your home so subway and bus trips can start there.{% endif %}</p>
+                <a class="btn btn-quiet" href="{% url 'accounts:family_home' workspace.pk %}">{% if workspace.has_home %}Change home{% else %}Set home{% endif %}</a>
             </section>
         </aside>
     </div>
 {% endblock %}
+{% block scripts %}<script src="{% asset 'accounts/copy_link.js' %}" defer></script>{% endblock %}

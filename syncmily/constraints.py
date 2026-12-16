@@ -38,6 +38,7 @@ MULTILINE_TEXT_PATTERN = (
 )
 
 HEX_COLOR_PATTERN = r"^#[0-9A-Fa-f]{6}$"
+MEETING_URL_PATTERN = r"^https://[^[:space:]]+$"
 # At least one character that is not white space.
 NOT_BLANK_PATTERN = r"[^[:space:]]"
 
@@ -120,6 +121,40 @@ def coordinates(model, latitude, longitude):
             ),
             name=f"{model}_coordinates_in_range",
         )
+    ]
+
+
+def event_place(model):
+    """Each kind of event holds only what it can have: a place, a way there and a ride
+    when people meet in person, and a meeting when they can join online. A meeting link
+    is blank or https, so no other scheme can ever be stored."""
+    return [
+        DatabaseCheck(
+            condition=(
+                models.Q(location_type__in=["in_person", "hybrid"])
+                | models.Q(
+                    location_type__in=["virtual", "home", "none"],
+                    location="",
+                    latitude__isnull=True,
+                    longitude__isnull=True,
+                    transport_mode="",
+                    requires_transport=False,
+                )
+            ),
+            name=f"{model}_place_matches_type",
+        ),
+        DatabaseCheck(
+            condition=(
+                models.Q(location_type__in=["virtual", "hybrid"])
+                | models.Q(meeting_platform="", meeting_url="")
+            ),
+            name=f"{model}_meeting_matches_type",
+        ),
+        DatabaseCheck(
+            condition=models.Q(meeting_url="")
+            | models.Q(meeting_url__regex=MEETING_URL_PATTERN),
+            name=f"{model}_meeting_url_https",
+        ),
     ]
 
 

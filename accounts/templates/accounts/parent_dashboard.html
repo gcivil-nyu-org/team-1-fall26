@@ -13,12 +13,11 @@
         <span class="span">{{ week_start|date:"D j M" }} to {{ week_last|date:"D j M" }}</span>
         <div class="head-tools week-tools">
             <button class="btn my-day-open" type="button" aria-haspopup="dialog" aria-controls="my-day" data-open-my-day hidden>Your day</button>
-            {% if is_primary_admin %}<a class="btn btn-quiet" href="{% url 'accounts:manage_members' workspace.pk %}">Add a family member</a>{% endif %}
+            {% include "events/_period_nav.html" %}
         </div>
     </div>
     <div class="week" data-clock-scope{% if not show_weekends %} style="--days: 5"{% endif %}>
         <div class="week-main">
-            <div class="week-bar">
             {% if week_flags %}
                 <section class="week-flags" aria-labelledby="week-flags-title">
                     <h2 id="week-flags-title" class="sr-only">Needs attention this week</h2>
@@ -26,8 +25,6 @@
                     {% for flag in week_flags.double_booked %}<p class="my-day-flag"><span translate="no">{{ flag.member.user|person }}</span> is double-booked on {% for day in flag.days %}<a href="{% url 'events:workspace_list' workspace.pk %}?view=day&amp;date={{ day|date:'Y-m-d' }}{% if timezone_query %}&amp;{{ timezone_query }}{% endif %}">{{ day|date:"D j" }}<span class="sr-only"> day view</span></a>{% if forloop.revcounter0 == 1 %} and {% elif not forloop.last %}, {% endif %}{% endfor %}.</p>{% endfor %}
                 </section>
             {% endif %}
-                {% include "events/_period_nav.html" %}
-            </div>
             <div class="days" aria-hidden="true"><span></span>{% for day in week.days %}<span{% if day.is_today %} class="is-today"{% endif %}>{{ day.date|date:"D j" }}</span>{% endfor %}</div>
             <div class="week-cards">
             {% for row in week.rows %}
@@ -70,7 +67,7 @@
         {% endif %}
             <h2 id="coming-heading"{% if rail %} class="rail-next"{% endif %}>Coming up</h2>
             {% for event in upcoming_events %}
-                <a class="row" href="{% url 'events:detail' event.pk %}{% if timezone_query %}?{{ timezone_query }}{% endif %}" data-dialog><div class="grow">{{ event.title }}<small>{{ event.starts_at|date:"D j M" }}, <time data-clock="{{ event.starts_at|date:'H:i' }}">{{ event.starts_at|date:"H:i" }}</time>{% if event.location %} · {{ event.location }}{% endif %}</small></div></a>
+                <a class="row" href="{% url 'events:detail' event.pk %}{% if timezone_query %}?{{ timezone_query }}{% endif %}" data-dialog><div class="grow">{{ event.title }}<small>{{ event.starts_at|date:"D j M" }}, <time data-clock="{{ event.starts_at|date:'H:i' }}">{{ event.starts_at|date:"H:i" }}</time>{% if event.place_label %} · {{ event.place_label }}{% endif %}</small></div></a>
             {% empty %}
                 <p class="sub">Nothing on the calendar yet.</p>
             {% endfor %}

@@ -1,36 +1,36 @@
 {% extends 'events/_paint_page.html' %}
-{% block title %}Start a family | Syncmily{% endblock %}
+{% block title %}Start a workspace | Syncmily{% endblock %}
 {% block content %}
     {% include 'accounts/_pending_invites.html' %}
     <div class="head">
-        <h1>Start a family</h1>
+        <h1>Start a workspace</h1>
     </div>
     <div class="layout-form">
     <section class="panel" aria-labelledby="workspace-heading">
-        <h2 id="workspace-heading" class="sr-only">Name your family</h2>
-        <p class="lede">You’ll be its admin. Next you can invite parents and kids, and add the first plans.</p>
+        <h2 id="workspace-heading" class="sr-only">Name your workspace</h2>
+        <p class="lede">You’ll be its admin. Next you can invite people, and add the first plans.</p>
         <form method="post">
             {% csrf_token %}
             {% for field in form.hidden_fields %}{{ field }}{% endfor %}
             {% if form.non_field_errors %}<div class="form-error" role="alert">{{ form.non_field_errors }}</div>{% endif %}
             <div class="field">
-                <label for="{{ form.name.id_for_label }}">Family name</label>
+                <label for="{{ form.name.id_for_label }}">Workspace name</label>
                 {{ form.name }}
                 {{ form.name.errors }}
-                <small>What everyone will recognise, like The Rivera family or Home.</small>
+                <small>What everyone will recognise, like The Rivera family or Flat 4B.</small>
             </div>
             <div class="actions">
                 <a class="btn btn-quiet" href="{% url 'events:choose_workspace' %}">Not now</a>
-                <button class="btn" type="submit">Start the family</button>
+                <button class="btn" type="submit">Start the workspace</button>
             </div>
         </form>
     </section>
     <aside class="panel helper" aria-labelledby="next-heading">
         <h2 id="next-heading">What happens next</h2>
         <ol class="tips">
-            <li><span><b>Invite the family</b>Add parents and kids from Family. Each gets an email to join.</span></li>
-            <li><span><b>Add the first plans</b>Everyone sees them on the family week.</span></li>
-            <li><span><b>Connect Google Calendar</b>Optional. Your Google events show up next to the family’s.</span></li>
+            <li><span><b>Invite people</b>Add them from Members. Each gets an email to join.</span></li>
+            <li><span><b>Add the first plans</b>Everyone sees them on the shared week.</span></li>
+            <li><span><b>Connect Google Calendar</b>Optional. Your Google events show up next to everyone’s plans.</span></li>
         </ol>
     </aside>
     </div>

@@ -3,10 +3,10 @@
 {% block auth_body %}
             {% if expired %}
             <h1>This invite has expired</h1>
-            <p class="lede">Invites last 7 days. Ask the person who invited you to send a new one, and it will bring you straight to the family.</p>
+            <p class="lede">Invites last 7 days. Ask the person who invited you to send a new one, and it will bring you straight to the workspace.</p>
             {% else %}
             <h1>This invite link doesn’t work</h1>
-            <p class="lede">It may have been used already, cancelled or replaced by a newer one. Ask the person who invited you to send a new one, and it will bring you straight to the family.</p>
+            <p class="lede">It may have been used already, cancelled or replaced by a newer one. Ask the person who invited you to send a new one, and it will bring you straight to the workspace.</p>
             {% endif %}
             {% if request.user.is_authenticated %}<a class="btn btn-quiet btn-wide" href="{% url 'accounts:dashboard' %}">Return to your dashboard</a>{% else %}<a class="btn btn-quiet btn-wide" href="{% url 'accounts:login' %}">Go to sign in</a>{% endif %}
 {% endblock %}

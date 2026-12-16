@@ -93,7 +93,7 @@ class InviteExistingAccountTests(FamilyCase):
             reverse("accounts:login"), {"username": "maya", "password": PASSWORD}
         )
         self.assertRedirects(signed_in, path, fetch_redirect_response=False)
-        self.assertContains(visitor.get(path), "Join the family")
+        self.assertContains(visitor.get(path), "Join the workspace")
         self.assertTrue(Membership.objects.get(workspace=self.school).is_pending)
 
         joined = visitor.post(path, {"action": "accept"}, follow=True)
@@ -218,7 +218,7 @@ class InviteLinkTests(FamilyCase):
         self.invite.refresh_from_db()
         self.assertTrue(self.invite.is_pending)
         members = self.client_for(self.sam).get(
-            reverse("accounts:manage_members", args=[self.school.pk])
+            reverse("accounts:workspace_detail", args=[self.school.pk])
         )
         self.assertContains(members, "This link no longer works")
         self.assertEqual(services.pending_invitations(self.maya), [])
@@ -451,7 +451,7 @@ class ManyFamiliesTests(FamilyCase):
             path = reverse(f"accounts:{name}", args=[self.friends.pk])
             method = sam.post if name == "leave_workspace" else sam.get
             self.assertEqual(method(path).status_code, 404, name)
-        page = sam.get(reverse("accounts:manage_members", args=[self.school.pk]))
+        page = sam.get(reverse("accounts:workspace_detail", args=[self.school.pk]))
         self.assertNotContains(page, "Friends")
         self.assertNotContains(page, "Reyes")
 

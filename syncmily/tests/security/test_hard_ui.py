@@ -246,7 +246,7 @@ class RenderedPagesIsolateBidi(HardUiBase):
             "event": reverse("events:detail", args=[Event.objects.first().pk]),
             "chat": reverse("chat:workspace_chat", args=[ws]),
             "checklists": reverse("checklists:list", args=[ws]),
-            "members": reverse("accounts:manage_members", args=[ws]),
+            "members": reverse("accounts:workspace_detail", args=[ws]),
         }
 
     def test_poc_parent_pages_leave_no_raw_bidi_override_outside_bdi(self):

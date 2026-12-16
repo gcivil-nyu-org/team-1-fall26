@@ -84,6 +84,19 @@ class EventPreviewTests(TestCase):
         ):
             self.assertNotContains(response, absent)
 
+    def test_when_to_leave_is_open_for_every_upcoming_subway_trip(self):
+        event = self.plan(
+            location="City pool",
+            latitude=40.73,
+            longitude=-73.99,
+            transport_mode=Mode.TRANSIT,
+        )
+        html = self.page(event).content.decode()
+        before_summary = html.split("<summary>When to leave</summary>")[0]
+        self.assertTrue(
+            before_summary.rstrip().endswith('<details class="event-more" open>')
+        )
+
     def test_a_detailed_event_shows_each_fact_once(self):
         event = self.plan(
             [self.admin, self.adult, self.kid],

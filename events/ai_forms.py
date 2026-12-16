@@ -12,14 +12,15 @@ class AIEventSuggestionForm(forms.Form):
                 "rows": 3,
                 "placeholder": (
                     "e.g. Study group next Friday from 3 to 5 PM "
-                    "at Brooklyn Central Library"
+                    "at Brooklyn Central Library, or on Zoom"
                 ),
                 "autocomplete": "off",
             }
         ),
         help_text=(
-            "Include the event, date, time, and location "
-            "if you know them. You can edit everything "
+            "Include the event, date, time, and where it is "
+            "if you know them: a place, or a meeting link. "
+            "You can edit everything "
             "before adding it to your calendar."
         ),
     )

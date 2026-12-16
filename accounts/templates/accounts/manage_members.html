@@ -1,34 +1,15 @@
 {% extends 'events/_paint_page.html' %}
-{% load paint static %}
-{% block title %}Add a family member to {{ workspace.name }} | Syncmily{% endblock %}
+{% block title %}Add a member to {{ workspace.name }} | Syncmily{% endblock %}
 {% block content %}
-    <p class="crumbs"><a href="{% url 'accounts:workspace_detail' workspace.pk %}">{{ workspace.name }}</a> / Members</p>
+    <p class="crumbs"><a href="{% url 'accounts:workspace_detail' workspace.pk %}">{{ workspace.name }} members</a> / Add member</p>
     {% include 'events/_flashes.html' %}
     <div class="head">
-        <h1>Add a family member</h1>
+        <h1>Add member</h1>
         <span class="span">Each person gets their own sign-in. Kids get their own view.</span>
     </div>
-    <div class="split">
-        <section class="panel narrow" aria-labelledby="invite-heading">
-            <h2 id="invite-heading">Invite someone</h2>
-            <p class="span lede-s">We email them a link to join. If they already use Syncmily, they join with the account they have.</p>
-            {% include 'accounts/_invite_form.html' %}
-        </section>
-        <aside class="panel" aria-labelledby="family-heading">
-            <h2 id="family-heading">In the family ({{ family|length }})</h2>
-            {% include 'accounts/_family_rows.html' with show_emails=True removable=True %}
-            {% for member in pending %}
-                <div class="invite-link">
-                    <label for="invite-link-{{ member.pk }}">{% if member.expired %}Expired invite link{% else %}Invite link{% endif %} for <span translate="no">{{ member.label }}</span></label>
-                    <input id="invite-link-{{ member.pk }}" type="text" value="{{ member.invite_url }}" readonly spellcheck="false">
-                    <div class="actions start">
-                        <button type="button" class="btn btn-quiet btn-small" data-copy="invite-link-{{ member.pk }}">Copy link</button>
-                        <form method="post" action="{% url 'accounts:resend_invite' workspace.pk member.pk %}">{% csrf_token %}<button type="submit" class="btn btn-quiet btn-small">{% if member.user.email %}Resend email{% else %}New link{% endif %}</button></form>
-                    </div>
-                    <small>{% if member.expired %}This link no longer works. Send a new one.{% else %}Works for 7 days. A new email or link replaces this one.{% endif %}</small>
-                </div>
-            {% endfor %}
-        </aside>
-    </div>
+    <section class="panel narrow" aria-labelledby="invite-heading">
+        <h2 id="invite-heading">Invite someone</h2>
+        <p class="span lede-s">We email them a link to join. If they already use Syncmily, they join with the account they have.</p>
+        {% include 'accounts/_invite_form.html' %}
+    </section>
 {% endblock %}
-{% block scripts %}<script src="{% asset 'accounts/copy_link.js' %}" defer></script>{% endblock %}

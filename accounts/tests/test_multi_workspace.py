@@ -186,7 +186,9 @@ class MultiWorkspaceTests(TestCase):
         )
         dash_a = self.client.get(reverse("accounts:dashboard"))
         self.assertContains(dash_a, "Alpha Family")
-        self.assertNotContains(dash_a, "Add a family member")
+        self.assertNotContains(
+            dash_a, reverse("accounts:manage_members", args=[self.ws_a.pk])
+        )
 
     def test_user_can_hold_different_roles_across_workspaces(self):
         # User is Secondary Admin in ws_a, and Kid in ws_c.
@@ -233,7 +235,7 @@ class MultiWorkspaceTests(TestCase):
         res_get = self.client.get(reverse("accounts:create_workspace"))
         self.assertRedirects(res_get, reverse("accounts:dashboard"))
         self.assertNotContains(
-            self.client.get(reverse("accounts:dashboard")), "Create new family"
+            self.client.get(reverse("accounts:dashboard")), "Create new workspace"
         )
 
     def test_unauthorized_workspace_switch_is_rejected_and_session_tamper_ignored(self):

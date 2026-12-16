@@ -69,7 +69,7 @@ class RemoveMemberTests(TestCase):
 
     def members_url(self):
         return reverse(
-            "accounts:manage_members", kwargs={"workspace_id": self.workspace.id}
+            "accounts:workspace_detail", kwargs={"workspace_id": self.workspace.id}
         )
 
     def test_removing_a_kid_who_made_plans_and_chatted_keeps_their_account(self):
@@ -182,7 +182,7 @@ class RemoveMemberTests(TestCase):
         response = self.client.post(self.remove_url(kid), follow=True)
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "no longer in this family")
+        self.assertContains(response, "no longer in this workspace")
         self.assertTrue(Membership.objects.filter(pk=other.pk).exists())
 
     def test_only_the_primary_admin_can_remove(self):
@@ -218,7 +218,7 @@ class RemoveMemberTests(TestCase):
 
         response = self.client.post(self.remove_url(stranger), follow=True)
 
-        self.assertContains(response, "no longer in this family")
+        self.assertContains(response, "no longer in this workspace")
         self.assertTrue(Membership.objects.filter(pk=stranger.pk).exists())
 
     def test_remove_needs_a_post(self):

@@ -876,6 +876,11 @@
             el.classList.toggle("is-missing-val", !hasValue);
         }
 
+        function setPreviewRow(fieldKey, shown) {
+            const row = ocrPanel.querySelector('[data-ocr-row="' + fieldKey + '"]');
+            if (row) row.hidden = !shown;
+        }
+
         function renderCandidate(candidate) {
             if (!candidate || !candidate.event) return;
             const ev = candidate.event;
@@ -887,6 +892,12 @@
             setPreviewValue("end_date", disp.end_date || ev.end_date);
             setPreviewValue("end_time", disp.end_time || ev.end_time);
             setPreviewValue("location", disp.location || ev.location);
+            // Show a meeting only when one was found, and then no "Location: Not found".
+            ["meeting_platform", "meeting_url"].forEach((fieldKey) => {
+                setPreviewValue(fieldKey, ev[fieldKey]);
+                setPreviewRow(fieldKey, Boolean(ev[fieldKey]));
+            });
+            setPreviewRow("location", Boolean(ev.location) || !ev.location_type);
 
             if (endDateRow) {
                 endDateRow.hidden = !(
@@ -1168,6 +1179,10 @@
                             );
                         }
                     }
+                    ["meeting_platform", "meeting_url"].forEach((fieldKey) => {
+                        const input = form.querySelector('[name="' + fieldKey + '"]');
+                        if (input) input.value = ev[fieldKey] || "";
+                    });
                     if (latInput) latInput.value = "";
                     if (lonInput) lonInput.value = "";
                     if (locationInput) {
@@ -1176,6 +1191,15 @@
                         locationInput.dispatchEvent(
                             new Event("change", { bubbles: true })
                         );
+                    }
+                    const typeRadio = form.querySelector(
+                        '[name="location_type"][value="' +
+                            (ev.location_type || "in_person") +
+                            '"]'
+                    );
+                    if (typeRadio) {
+                        typeRadio.checked = true;
+                        typeRadio.dispatchEvent(new Event("change", { bubbles: true }));
                     }
                 } finally {
                     delete form.dataset.ocrSuppressSuggest;

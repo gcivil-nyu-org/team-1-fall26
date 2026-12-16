@@ -6,6 +6,7 @@
     {% if status == "ok" %}
         <p class="trip-kicker">
             {% if live_dot %}<span class="trip-live-dot" aria-hidden="true"></span>Live · {{ mta.updated_at|clock }}
+            {% elif mta_checked %}Timetable · MTA checked {{ mta.updated_at|clock }}
             {% elif is_live %}<span class="trip-warn-text">Live MTA info unavailable</span>
             {% elif not has_subway %}Timetable
             {% else %}Planned · live from {{ live_from|clock }}{% endif %}

@@ -230,9 +230,9 @@ def leave_workspace(*, workspace, user):
     False when the person was not a member."""
     if not can_leave_workspace(user, workspace):
         raise PermissionError(
-            "The primary admin can't leave their family."
+            "The primary admin can't leave their workspace."
             if workspace.primary_admin_id == user.pk
-            else "Ask a parent to take you out of the family."
+            else "Ask a parent to take you out of the workspace."
         )
     with transaction.atomic():
         membership = (
@@ -414,8 +414,8 @@ UNVERIFIED_INVITER_MESSAGE = (
 ADDRESS_UNAVAILABLE_MESSAGE = "This address can't be invited. Try another address."
 ALREADY_MEMBER_MESSAGE = "Someone with this email is already in your workspace."
 ALREADY_INVITED_MESSAGE = (
-    "This person already has an invite waiting. Use Resend in the family list to send "
-    "a new link."
+    "This person already has an invite waiting. Use Resend under Pending invites "
+    "to send a new link."
 )
 
 
@@ -576,7 +576,7 @@ def send_invitation_email(request, membership):
         "has_account": membership.user.is_active,
     }
     send_mail(
-        subject="You have been invited to a family on Syncmily",
+        subject="You have been invited to a workspace on Syncmily",
         message=render_to_string("accounts/emails/invite.txt", context),
         from_email=settings.DEFAULT_FROM_EMAIL,
         recipient_list=[email],

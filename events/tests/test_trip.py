@@ -323,6 +323,29 @@ class MtaFeedTests(SimpleTestCase):
             [self.now + timedelta(minutes=2), self.now + timedelta(minutes=9)],
         )
 
+    def test_no_limit_returns_every_train(self):
+        base = int(self.now.timestamp())
+        feed = b"".join(
+            trip_entity("Q", [("R16S", base + 60 * n), ("R20S", base + 60 * n + 300)])
+            for n in range(1, 21)
+        )
+        with mock.patch.object(mta, "fetch_trips", return_value=mta.parse_feed(feed)):
+            departures = mta.next_departures(
+                "Q",
+                None,
+                None,
+                now=self.now,
+                limit=None,
+                board_ids={"R16"},
+                alight_ids={"R20"},
+            )
+
+        self.assertEqual(len(departures), 20)
+
+    def test_franklin_shuttle_is_read_from_the_feed_that_carries_it(self):
+        self.assertEqual(mta.feed_for_line("FS"), "gtfs-bdfm")
+        self.assertEqual(mta.feed_for_line("H"), "gtfs-ace")
+
     def test_unknown_line_or_far_station_gives_nothing(self):
         self.assertEqual(
             mta.next_departures("Z9", TIMES_SQ, UNION_SQ, now=self.now), []
@@ -447,6 +470,28 @@ class ChooseTripTests(SimpleTestCase):
             plans[0]["live_leave_by"], plans[0]["leave_by"] + timedelta(minutes=3)
         )
 
+    def test_finds_the_planned_train_behind_many_earlier_ones(self):
+        """A busy line runs far more than eight trains before the planned one."""
+        depart = self.arrive_by - timedelta(minutes=15)
+        plans = self.options(transitous_itinerary(depart))
+        base = int(self.now.timestamp())
+        late = int((depart + timedelta(minutes=3)).timestamp())
+        boardings = [base + 60 * n for n in range(1, 21)] + [late]
+        feed = mta.parse_feed(
+            b"".join(
+                trip_entity("N", [("R16S", when), ("R20S", when + 300)])
+                for when in boardings
+            )
+        )
+        fresh = {"fetched": base, "data": feed}
+        with mock.patch.object(trip.mta, "feed_snapshot", return_value=fresh):
+            trip.check_live(plans[0], self.now, trip.MtaStatus())
+
+        self.assertEqual(plans[0]["shift"], timedelta(minutes=3))
+        self.assertEqual(
+            plans[0]["segments"][1]["live_depart"], depart + timedelta(minutes=3)
+        )
+
     def test_when_nothing_arrives_on_time_the_earliest_arrival_wins(self):
         depart = self.arrive_by - timedelta(minutes=12)
         plans = self.options(transitous_itinerary(depart))
@@ -459,13 +504,13 @@ class ChooseTripTests(SimpleTestCase):
         self.assertGreater(chosen["live_arrive"], self.arrive_by)
 
 
-def mta_ok(alerts=()):
-    """Patch the MTA so cards see fresh data with `alerts` and no live trains."""
+def mta_ok(alerts=(), trains=()):
+    """Patch the MTA so cards see fresh data with `alerts` and live `trains`."""
     fresh = {"data": list(alerts), "fetched": django_timezone.now().timestamp()}
     return (
         mock.patch.object(trip.mta, "alerts_snapshot", return_value=fresh),
         mock.patch.object(trip.mta, "feed_snapshot", return_value=fresh),
-        mock.patch.object(trip.mta, "next_departures", return_value=[]),
+        mock.patch.object(trip.mta, "next_departures", return_value=list(trains)),
     )
 
 
@@ -510,7 +555,7 @@ class TripCardTests(TestCase):
             ends_at=starts_at + timedelta(hours=hours),
             latitude=point[0],
             longitude=point[1],
-            **fields,
+            **{"transport_mode": Event.TransportMode.TRANSIT, **fields},
         )
         event.participants.set(people)
         return event
@@ -544,10 +589,12 @@ class TripCardTests(TestCase):
             home_location="12 Elm St", home_latitude=40.7, home_longitude=-74.0
         )
 
-    def get_card(self, alerts=(), method="get", data=None, url=None, payload=None):
+    def get_card(
+        self, alerts=(), method="get", data=None, url=None, payload=None, trains=()
+    ):
         depart = self.start - timedelta(minutes=20)
         payload = payload or transitous_payload(depart, self.start)
-        patches = mta_ok(alerts)
+        patches = mta_ok(alerts, trains)
         with mock.patch.object(
             trip.requests, "get", return_value=fake_response(payload)
         ) as get, patches[0], patches[1], patches[2]:
@@ -655,6 +702,29 @@ class TripCardTests(TestCase):
         self.assertContains(response, "Planned · live from")
         live.assert_not_called()
 
+    def test_live_starts_an_hour_before_the_leave_time(self):
+        origin = trip.Origin(*TIMES_SQ, "Times Sq")
+        for minutes, is_live in ((61, False), (59, True)):
+            with self.subTest(minutes=minutes):
+                cache.clear()
+                leave_by = self.now + timedelta(minutes=minutes)
+                event = self.event(
+                    "Later", leave_by + timedelta(minutes=20), UNION_SQ, [self.admin]
+                )
+                payload = {
+                    "itineraries": [
+                        transitous_itinerary(leave_by + timedelta(minutes=4))
+                    ]
+                }
+                patches = mta_ok()
+                with mock.patch.object(
+                    trip.requests, "get", return_value=fake_response(payload)
+                ), patches[0], patches[1], patches[2]:
+                    card = trip.build_trip(
+                        event, self.admin, origin=origin, now=self.now
+                    )
+                self.assertEqual(card["is_live"], is_live)
+
     def test_live_dot_needs_fresh_mta_data(self):
         soon = self.event(
             "Soon", self.now + timedelta(minutes=40), UNION_SQ, [self.admin]
@@ -668,8 +738,15 @@ class TripCardTests(TestCase):
             data={"mode": "here", "latitude": "40.7", "longitude": "-74"},
             url=url,
             payload=payload,
+            trains=[depart],
         )
         self.assertContains(response, "trip-live-dot")
+
+        # The MTA answers but doesn't list the planned train: it's a timetable time.
+        response = self.get_card(url=url, payload=payload)
+        self.assertContains(response, "Timetable · MTA checked")
+        self.assertNotContains(response, "trip-live-dot")
+        self.assertNotContains(response, "Live MTA info unavailable")
 
         stale = {"data": [], "fetched": 0, "stale": True}
         with mock.patch.object(
@@ -954,6 +1031,7 @@ class MissedTripTests(TestCase):
             created_by=self.admin,
             workspace=self.workspace,
             title="Meeting",
+            transport_mode=Event.TransportMode.TRANSIT,
             starts_at=now + timedelta(minutes=10),
             ends_at=now + timedelta(minutes=70),
             latitude=UNION_SQ[0],

@@ -39,6 +39,16 @@
         const pickupSelect = form.querySelector(
             'select[name="pickup_driver"]'
         );
+        const rideSection = form.querySelector("[data-ride-section]");
+        const typeRadios = Array.prototype.slice.call(
+            form.querySelectorAll('input[name="location_type"]')
+        );
+        const placeSection = form.querySelector("[data-place-section]");
+        const meetingSection = form.querySelector("[data-meeting-section]");
+        const platformInput = form.querySelector('input[name="meeting_platform"]');
+        const meetingUrlInput = form.querySelector('input[name="meeting_url"]');
+        const clearNotice = form.querySelector("[data-clear-notice]");
+        const allowClear = form.querySelector("[data-allow-clear]");
         const timezoneInput = form.querySelector('input[name="timezone"]');
         const tentativeCheckbox = form.querySelector('input[name="is_tentative"]');
         const reviewPanel = form.querySelector("[data-event-review]");
@@ -156,29 +166,79 @@
             toggleEndDate.addEventListener("change", updateEndDateVisibility);
         }
 
-        // Step 4: Location & Transportation Mode Progressive Logic
+        // Step 4: What kind of event it is decides which fields make sense. What was
+        // typed in a hidden field stays until saving, so switching back loses nothing;
+        // the server keeps only what the chosen kind can have.
+        function locationType() {
+            const chosen = typeRadios.find((radio) => radio.checked);
+            return chosen ? chosen.value : "in_person";
+        }
+
+        function hasPlace() {
+            return ["in_person", "hybrid"].includes(locationType());
+        }
+
+        function isOnline() {
+            return ["virtual", "hybrid"].includes(locationType());
+        }
+
+        function updateLocationType() {
+            if (placeSection) placeSection.hidden = !hasPlace();
+            if (meetingSection) meetingSection.hidden = !isOnline();
+
+            // Say what saving would remove from the event as it is stored now.
+            const chosen = typeRadios.find((radio) => radio.checked);
+            const label = chosen ? chosen.closest("label") : null;
+            const clears = (label && label.dataset.clears) || "";
+            if (clearNotice) {
+                clearNotice.textContent = clears
+                    ? `Saving this change removes ${clears}.`
+                    : "";
+                clearNotice.hidden = !clears;
+            }
+            if (allowClear) allowClear.value = clears ? "on" : "";
+            updateLocationDetailsVisibility();
+        }
+
+        typeRadios.forEach((radio) => {
+            radio.addEventListener("change", updateLocationType);
+        });
+
         function updateLocationDetailsVisibility() {
             if (!locationDetails) return;
-            const locVal = locationInput ? locationInput.value.trim() : "";
-            const hasLocation = locVal.length > 0;
-            const hasLocErrors = Boolean(
-                form.querySelector(
-                    ".field-transport .errorlist, .field-ride-toggle .errorlist, " +
-                    ".field-dropoff_driver .errorlist, .field-pickup_driver .errorlist"
-                )
+            const hasLocation = Boolean(locationInput && locationInput.value.trim());
+            const hasTravel = Boolean(
+                (transportSelect && transportSelect.value) ||
+                (rideCheckbox && rideCheckbox.checked)
+            );
+            const hasErrors = Boolean(
+                locationDetails.querySelector && locationDetails.querySelector(".errorlist")
             );
 
-            if (hasLocation || hasLocErrors) {
-                locationDetails.hidden = false;
-            } else {
-                locationDetails.hidden = true;
+            locationDetails.hidden = !(
+                hasPlace() &&
+                (hasLocation || hasTravel || hasErrors)
+            );
+            if (!hasLocation) {
                 if (latitudeInput) latitudeInput.value = "";
                 if (longitudeInput) longitudeInput.value = "";
-                if (rideCheckbox && rideCheckbox.checked) {
-                    rideCheckbox.checked = false;
-                    updateDriversVisibility();
-                }
             }
+            updateRideVisibility();
+        }
+
+        // Only a car trip has drivers. A ride that is already on stays in view, so it
+        // is never saved or dropped unseen.
+        function updateRideVisibility() {
+            if (!rideSection) return;
+            rideSection.hidden = !(
+                (transportSelect && transportSelect.value === "driving") ||
+                (rideCheckbox && rideCheckbox.checked) ||
+                rideSection.querySelector(".errorlist")
+            );
+        }
+
+        if (transportSelect) {
+            transportSelect.addEventListener("change", updateRideVisibility);
         }
 
         if (locationInput) {
@@ -212,6 +272,7 @@
                     transportSelect.value = "driving";
                 }
                 updateDriversVisibility();
+                updateRideVisibility();
             });
         }
 
@@ -470,8 +531,8 @@
                         ? endDateInput.value.trim()
                         : "",
                 tz: timezoneInput ? timezoneInput.value.trim() : "",
-                loc: locationInput ? locationInput.value.trim() : "",
-                mode: transportSelect ? transportSelect.value : "",
+                loc: hasPlace() && locationInput ? locationInput.value.trim() : "",
+                mode: hasPlace() && transportSelect ? transportSelect.value : "",
                 participants: participantIds,
             });
         }
@@ -480,6 +541,9 @@
             return JSON.stringify({
                 travel: travelSnapshot(),
                 title: titleInput ? titleInput.value.trim() : "",
+                type: locationType(),
+                platform: platformInput ? platformInput.value.trim() : "",
+                url: meetingUrlInput ? meetingUrlInput.value.trim() : "",
                 ride: Boolean(rideCheckbox && rideCheckbox.checked),
                 dropoff: dropoffSelect ? dropoffSelect.value : "",
                 pickup: pickupSelect ? pickupSelect.value : "",
@@ -585,19 +649,39 @@
             }
 
             if (whereEl) {
-                const locVal = locationInput ? locationInput.value.trim() : "";
-                if (locVal) {
-                    const modeText = selectedOptionText(transportSelect).toLowerCase();
-                    whereEl.textContent = modeText
-                        ? `${locVal}, ${modeText}`
-                        : locVal;
-                } else {
-                    whereEl.textContent = "No place set";
+                const parts = [];
+                if (hasPlace() && locationInput && locationInput.value.trim()) {
+                    parts.push(locationInput.value.trim());
                 }
+                if (isOnline()) {
+                    parts.push(
+                        (platformInput && platformInput.value.trim()) || "Online"
+                    );
+                }
+                if (locationType() === "home") parts.push("At home");
+                const modeText =
+                    hasPlace() && transportSelect && transportSelect.value
+                        ? selectedOptionText(transportSelect).toLowerCase()
+                        : "";
+                whereEl.textContent =
+                    (parts.join(" · ") || "No place set") +
+                    (modeText ? `, ${modeText}` : "");
             }
 
+            const linkRow = reviewPanel.querySelector("[data-review-link-row]");
+            const linkEl = reviewPanel.querySelector("[data-review-link]");
+            if (linkRow) linkRow.hidden = !isOnline();
+            if (linkEl) {
+                linkEl.textContent =
+                    (meetingUrlInput && meetingUrlInput.value.trim()) ||
+                    "Not added yet. You can add it later.";
+            }
+
+            const rideOn = Boolean(hasPlace() && rideCheckbox && rideCheckbox.checked);
+            const driversRow = reviewPanel.querySelector("[data-review-drivers-row]");
+            if (driversRow) driversRow.hidden = !rideOn;
             if (driversEl) {
-                if (rideCheckbox && rideCheckbox.checked) {
+                if (rideOn) {
                     const memberNames = participantNamesById();
                     const dropoffName = driverDisplayName(
                         dropoffSelect,
@@ -645,7 +729,10 @@
             form.addEventListener("input", onFieldChange);
             form.addEventListener("change", onFieldChange);
             window.addEventListener("pageshow", () => {
-                if (form.isConnected !== false) syncReviewPanel(false);
+                if (form.isConnected !== false) {
+                    updateLocationType();
+                    syncReviewPanel(false);
+                }
             });
             document.addEventListener("syncmily:clock", () => {
                 if (form.isConnected !== false) syncReviewPanel(false);
@@ -655,7 +742,7 @@
         // Initialize state on load
         updateTimesVisibility();
         updateEndDateVisibility();
-        updateLocationDetailsVisibility();
+        updateLocationType();
         updateDriversVisibility();
         updateWhoSummary();
         syncReviewPanel(false);

@@ -84,6 +84,7 @@ POLICIES = {
     "TITLE": TextPolicy("TITLE", TEXT.event_title, fit_field=True),
     "NAME": TextPolicy("NAME", TEXT.family_name),
     "PLACE": TextPolicy("PLACE", TEXT.event_location, required=False),
+    "MEETING_URL": TextPolicy("MEETING_URL", TEXT.meeting_url, required=False),
     "LABEL": TextPolicy("LABEL", TEXT.trip_label, required=False, fit_field=True),
     "SEARCH": TextPolicy(
         "SEARCH",
@@ -798,8 +799,8 @@ QUOTA_RULES = {
     "members": (
         _count_members,
         limits.QUOTAS.members_per_family,
-        "This family has {limit} members and open invites, the most Syncmily allows. "
-        "Remove someone or cancel an invite first.",
+        "This workspace has {limit} members and open invites, the most Syncmily "
+        "allows. Remove someone or cancel an invite first.",
     ),
     "chat_messages": (
         _count_chat_messages,

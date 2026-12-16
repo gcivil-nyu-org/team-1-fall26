@@ -313,7 +313,7 @@ class FamilyPageTests(FamilyMixin, TestCase):
     def setUp(self):
         self.client.force_login(self.ana)
 
-    def test_family_page_lists_members_in_their_colours_with_an_invite_form(self):
+    def test_family_page_lists_members_in_their_colours_with_an_add_button(self):
         response = self.client.get(
             reverse("accounts:workspace_detail", args=[self.workspace.pk])
         )
@@ -322,11 +322,12 @@ class FamilyPageTests(FamilyMixin, TestCase):
         self.assertContains(response, "3 members")
         self.assertContains(response, 'class="row" data-hue="a"')
         self.assertContains(response, "Parent, admin")
-        self.assertContains(
-            response,
-            f'action="{reverse("accounts:manage_members", args=[self.workspace.pk])}"',
-        )
-        self.assertContains(response, 'name="role"')
+        members_url = reverse("accounts:manage_members", args=[self.workspace.pk])
+        self.assertContains(response, f'href="{members_url}"', count=1)
+        self.assertNotContains(response, "invite-form")
+        members = self.client.get(members_url)
+        self.assertContains(members, f'action="{members_url}"', count=1)
+        self.assertContains(members, 'name="role"')
         self.assertContains(response, "Connect Google Calendar")
         self.assertContains(response, "Save colours")
 
@@ -339,27 +340,47 @@ class FamilyPageTests(FamilyMixin, TestCase):
             accepted_at=timezone.now(),
         )
         response = self.client.get(
-            reverse("accounts:manage_members", args=[self.workspace.pk])
-        )
-        self.assertPaint(response)
-        self.assertContains(response, "In the family (3)")
-        self.assertContains(response, "Parent, admin", count=1)
-
-    def test_pending_invites_show_their_username(self):
-        self.client.post(
-            reverse("accounts:manage_members", args=[self.workspace.pk]),
-            {"email": "grandma@example.com", "role": "parent"},
-        )
-        response = self.client.get(
             reverse("accounts:workspace_detail", args=[self.workspace.pk])
         )
+        self.assertPaint(response)
+        self.assertContains(response, "3 members")
+        self.assertContains(response, "Parent, admin", count=1)
+
+    def test_members_page_manages_pending_invites(self):
+        members_url = reverse("accounts:workspace_detail", args=[self.workspace.pk])
+        self.assertNotContains(self.client.get(members_url), "Pending invites")
+        response = self.client.post(
+            reverse("accounts:manage_members", args=[self.workspace.pk]),
+            {"email": "grandma@example.com", "role": "parent"},
+            follow=True,
+        )
+        # Sending an invite leads back to the list, where it can be managed.
+        self.assertRedirects(response, members_url)
+        self.assertContains(response, "Pending invites")
         self.assertContains(response, "grandma@example.com")
         self.assertContains(response, "not joined yet")
+        invite = Membership.objects.get(user__email="grandma@example.com")
+        self.assertContains(response, f'data-copy="invite-link-{invite.pk}"')
+        for name in ("accounts:resend_invite", "accounts:remove_member"):
+            path = reverse(name, args=[self.workspace.pk, invite.pk])
+            self.assertContains(response, f'action="{path}"', count=1)
+            with self.subTest(name=name):
+                self.assertRedirects(self.client.post(path), members_url)
+
+    def test_home_page_links_back_only_for_someone_who_can_open_members(self):
+        members_url = reverse("accounts:workspace_detail", args=[self.workspace.pk])
+        home_url = reverse("accounts:family_home", args=[self.workspace.pk])
+        crumb = f'<p class="crumbs"><a href="{members_url}">'
+        self.assertContains(self.client.get(home_url), crumb)
+        self.client.force_login(self.mateo)
+        page = self.client.get(home_url)
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, crumb)
 
     def test_new_family_page(self):
         response = self.client.get(reverse("accounts:create_workspace"))
         self.assertPaint(response)
-        self.assertContains(response, "Start a family")
+        self.assertContains(response, "Start a workspace")
         self.assertContains(response, 'name="name"')
 
 

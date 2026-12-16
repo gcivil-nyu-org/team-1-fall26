@@ -6,7 +6,7 @@ trips actually work right now: alerts rule out trips through suspended or skippe
 stations, and live arrivals show when the train really leaves. Of the trips that still
 arrive on time, the one that lets you leave latest wins.
 
-Live checks start two hours before the leave-by time and the MTA data is re-read every
+Live checks start an hour before the leave-by time and the MTA data is re-read every
 five minutes. Before that, the card shows the planned time and any planned work.
 """
 
@@ -49,8 +49,8 @@ TRANSITOUS_USER_AGENT = (
 SUBWAY_ROUTE_PREFIX = "us-ny-MTA-NYCSubway_"
 PLAN_CACHE_SECONDS = 5 * 60
 TRIP_MAX_EARLY = timedelta(hours=3)
-# Live checks start this long before the leave-by time (a 2 h trip goes live 4 h out).
-LIVE_LEAD = timedelta(hours=2)
+# Live checks start this long before the leave-by time (a 2 h trip goes live 3 h out).
+LIVE_LEAD = timedelta(hours=1)
 # MTA data older than this isn't shown as live (it refreshes every five minutes).
 FRESH_FOR = timedelta(minutes=7)
 # A train this close to its planned time still counts as the planned train.
@@ -635,7 +635,8 @@ def check_live(plan, now, status):
                 segment["from_point"],
                 segment["to_point"],
                 now=now,
-                limit=8,
+                # Every train: on a busy line the planned one can be 20 trains away.
+                limit=None,
                 board_ids=segment["board_ids"],
                 alight_ids=segment["alight_ids"],
             )
@@ -739,7 +740,8 @@ def build_trip(event, user, origin=None, now=None):
         "previous": previous,
         # The card only asks whether a home is set; a kid gets no address or pin.
         "home": home if can_set_home else bool(home),
-        "is_transit": event.transport_mode == Event.TransportMode.TRANSIT,
+        "is_transit": event.has_place
+        and event.transport_mode == Event.TransportMode.TRANSIT,
         "can_set_home": can_set_home,
         "maps_url": maps_url(origin, event, share_origin=not hide_home),
     }
@@ -818,6 +820,7 @@ def build_trip(event, user, origin=None, now=None):
             segment["badge"] = line_badge(segment)
     leave_by, arrive = chosen["live_leave_by"], chosen["live_arrive"]
     late = arrive - event.starts_at
+    mta_checked = is_live and status.is_fresh(now)
     return {
         **context,
         "status": "ok",
@@ -834,8 +837,11 @@ def build_trip(event, user, origin=None, now=None):
         "is_live": is_live,
         "has_subway": has_subway,
         "live_from": live_from,
-        # Only blink when the trip picked actually rides the subway.
-        "live_dot": is_live and bool(_subway_rides(chosen)) and status.is_fresh(now),
+        # Only blink when the leave time comes from a real train. The MTA can be up and
+        # still not list the planned train yet, or the trip can be all buses.
+        "live_dot": mta_checked
+        and any(ride.get("live_depart") for ride in _subway_rides(chosen)),
+        "mta_checked": mta_checked,
         "mta": status,
         "now": now,
     }

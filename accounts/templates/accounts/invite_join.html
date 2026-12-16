@@ -3,7 +3,7 @@
 {% block title %}Join {{ membership.workspace.name }} | Syncmily{% endblock %}
 {% block auth_body %}
             <h1>Join {{ membership.workspace.name }}</h1>
-            <p class="lede"><span translate="no">{{ membership.invited_by|person }}</span> invited you as a {{ membership.get_role_display|lower }}. Your other families stay as they are, and this family can’t see them.</p>
+            <p class="lede"><span translate="no">{{ membership.invited_by|person }}</span> invited you as a {{ membership.get_role_display|lower }}. Your other workspaces stay as they are, and this one can’t see them.</p>
             {% include 'events/_flashes.html' %}
             <div class="facts invite-facts">
                 <div class="row"><div class="grow"><b>You’re signed in as</b><small translate="no">{{ request.user.username }}</small></div></div>
@@ -13,7 +13,7 @@
                 <p class="flash flash-error" role="alert">Confirm your email address first, so we know this invite is yours. Use the link we emailed you, then open this invite again.</p>
                 <form method="post" action="{% url 'accounts:resend_verification' %}">{% csrf_token %}<button class="btn btn-wide" type="submit">Send a new confirmation link</button></form>
             {% else %}
-                <form method="post">{% csrf_token %}<input type="hidden" name="action" value="accept"><button class="btn btn-wide" type="submit">Join the family</button></form>
+                <form method="post">{% csrf_token %}<input type="hidden" name="action" value="accept"><button class="btn btn-wide" type="submit">Join the workspace</button></form>
             {% endif %}
             <form class="invite-decline" method="post">{% csrf_token %}<input type="hidden" name="action" value="decline"><button class="btn btn-quiet btn-wide" type="submit">No thanks</button></form>
 {% endblock %}
