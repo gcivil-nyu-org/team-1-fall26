@@ -210,8 +210,6 @@ body.paint { --on-deep: var(--card); }
 
 .panel { background: var(--card); border-radius: var(--radius); padding: 20px; }
 .panel > h2 + .span, .panel > h2 + p { margin-top: 4px; }
-/* A panel title with its one action on the right. */
-.panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 8px; }
 .stack { display: grid; gap: 16px; align-content: start; }
 .split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
 @container page (width >= 900px) { .split { grid-template-columns: minmax(0, 1fr) 340px; } }
@@ -220,7 +218,7 @@ body.paint { --on-deep: var(--card); }
 
 /* Rows: the list pattern from the week's rail, used for members, plans and lists. */
 .panel .row, .agenda .row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px 0; border-top: 1px solid var(--line); color: inherit; text-decoration: none; }
-.panel .row:first-child, .panel h2 + .row, .panel-head + .row, .panel .day-sep + .row, .panel .sr-only + .row { border-top: 0; }
+.panel .row:first-child, .panel h2 + .row, .panel .day-sep + .row, .panel .sr-only + .row { border-top: 0; }
 .row .grow { flex: 1; min-width: 0; font-weight: 400; }
 .row b { display: block; font-weight: 600; overflow-wrap: anywhere; }
 .row small { display: block; color: var(--muted); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
@@ -757,7 +755,8 @@ body.paint .family-dots .dot { width: 56px; height: 56px; font-size: 22px; }
 .kid-week-head .seg { margin-left: 0; }
 .paint .kid .kid-week-head h2 { margin-bottom: 12px; }
 .kid-plan .kid-ride { display: block; margin-top: 6px; font-size: 14px; }
-.invite-link { display: grid; gap: 6px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.invite-link { display: grid; gap: 6px; }
+.pending-invite + .pending-invite { margin-top: 16px; padding-top: 6px; border-top: 1px solid var(--line); }
 .invite-link input { width: 100%; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 .invite-link small { color: var(--muted); }
 .plan .driver-summary, .allday-chip .driver-summary { display: block; font-size: 11px; }

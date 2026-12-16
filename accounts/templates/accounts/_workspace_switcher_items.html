@@ -14,5 +14,5 @@
     {% endfor %}
 </div>
 {% if shell.can_create_workspace %}
-    <a class="ws-create" href="{{ shell.create_workspace_url }}">{% if shell.workspaces %}+ Create new family{% else %}+ Start a family{% endif %}</a>
+    <a class="ws-create" href="{{ shell.create_workspace_url }}">{% if shell.workspaces %}+ Create new workspace{% else %}+ Start a workspace{% endif %}</a>
 {% endif %}

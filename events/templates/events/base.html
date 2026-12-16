@@ -44,19 +44,19 @@
             <a href="{{ shell.week_url }}{% if timezone_query %}?{{ timezone_query }}{% endif %}" {% if nav == 'dashboard' or request.resolver_match.app_name == 'events' and nav != 'choose_workspace' %}aria-current="page"{% endif %}>Calendar</a>
             <a href="{{ shell.chat_url }}" {% if request.resolver_match.app_name == 'chat' %}aria-current="page"{% endif %}>Chat</a>
             {% if shell.checklists_url %}<a href="{{ shell.checklists_url }}" {% if request.resolver_match.app_name == 'checklists' %}aria-current="page"{% endif %}>Checklists</a>{% endif %}
-            {% if shell.family_url %}<a href="{{ shell.family_url }}" {% if nav == 'workspace_detail' or nav == 'manage_members' or nav == 'create_workspace' %}aria-current="page"{% endif %}>Family</a>{% endif %}
+            {% if shell.family_url %}<a href="{{ shell.family_url }}" {% if nav == 'workspace_detail' or nav == 'manage_members' or nav == 'family_home' or nav == 'create_workspace' %}aria-current="page"{% endif %}>Members</a>{% endif %}
         </nav>
         {% endif %}
         <div class="bar-end">
             {% if shell %}
                 {% if shell.workspaces or shell.can_create_workspace %}
                 <details class="workspace-tab">
-                    <summary title="{% if shell.workspace %}{{ shell.workspace.name }} ({{ shell.current_workspace_role }}){% else %}Families{% endif %}">
-                        <span class="workspace-label" translate="no">{% if shell.workspace %}{{ shell.workspace.name }}{% else %}Families{% endif %}</span>
+                    <summary title="{% if shell.workspace %}{{ shell.workspace.name }} ({{ shell.current_workspace_role }}){% else %}Workspaces{% endif %}">
+                        <span class="workspace-label" translate="no">{% if shell.workspace %}{{ shell.workspace.name }}{% else %}Workspaces{% endif %}</span>
                         <svg class="ws-caret" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
                     </summary>
                     <div class="workspace-menu">
-                        <p>{% if shell.workspace %}Current: {{ shell.current_workspace_role }}{% else %}Families{% endif %}</p>
+                        <p>{% if shell.workspace %}Current: {{ shell.current_workspace_role }}{% else %}Workspaces{% endif %}</p>
                         {% include 'accounts/_workspace_switcher_items.html' %}
                     </div>
                 </details>
@@ -82,7 +82,7 @@
                         <a href="{% url 'accounts:profile' %}">Profile &amp; settings</a>
                         {% if shell.workspaces or shell.can_create_workspace %}
                             <div class="acct-workspaces">
-                                <p>Families{% if shell.workspace %} ({{ shell.workspace.name }}){% endif %}</p>
+                                <p>Workspaces{% if shell.workspace %} ({{ shell.workspace.name }}){% endif %}</p>
                                 {% include 'accounts/_workspace_switcher_items.html' %}
                             </div>
                         {% endif %}

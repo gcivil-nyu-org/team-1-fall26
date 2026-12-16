@@ -1,0 +1,23 @@
+{% comment %}Invites nobody has answered yet, each with its link, a resend and a way to cancel it. Needs pending, workspace.{% endcomment %}
+{% for invite in pending %}
+    <div class="pending-invite">
+        <div class="row">
+            <span class="dot dot-quiet" aria-hidden="true">{{ invite.label|first|upper }}</span>
+            <div class="grow">
+                <b translate="no">{{ invite.label }}</b>
+                <small>Invited as a {{ invite.get_role_display|lower }}, {% if invite.expired %}but the link expired. Send a new one.{% else %}not joined yet.{% endif %}</small>
+            </div>
+            {% if invite.expired %}<span class="pill">Expired</span>{% endif %}
+        </div>
+        <div class="invite-link">
+            <label class="sr-only" for="invite-link-{{ invite.pk }}">{% if invite.expired %}Expired invite link{% else %}Invite link{% endif %} for <span translate="no">{{ invite.label }}</span></label>
+            <input id="invite-link-{{ invite.pk }}" type="text" value="{{ invite.invite_url }}" readonly spellcheck="false">
+            <div class="actions start">
+                <button type="button" class="btn btn-quiet btn-small" data-copy="invite-link-{{ invite.pk }}">Copy link</button>
+                <form method="post" action="{% url 'accounts:resend_invite' workspace.pk invite.pk %}">{% csrf_token %}<button type="submit" class="btn btn-quiet btn-small">{% if invite.user.email %}Resend email{% else %}New link{% endif %}</button></form>
+                <form method="post" action="{% url 'accounts:remove_member' workspace.pk invite.pk %}" data-confirm-title="Cancel this invite?" data-confirm="The invite to {{ invite.label }} stops working, and the email can be invited again.">{% csrf_token %}<button type="submit" class="btn btn-quiet btn-danger btn-small">Cancel invite</button></form>
+            </div>
+            <small>{% if invite.expired %}This link no longer works. Send a new one.{% else %}Works for 7 days. A new email or link replaces this one.{% endif %}</small>
+        </div>
+    </div>
+{% endfor %}

@@ -145,7 +145,7 @@ class InviteTests(TestCase):
         )
         message = mail.outbox[0]
         self.assertEqual(
-            message.subject, "You have been invited to a family on Syncmily"
+            message.subject, "You have been invited to a workspace on Syncmily"
         )
         self.assertNotIn("evil", message.body)
         self.assertNotIn("paypal", message.body)

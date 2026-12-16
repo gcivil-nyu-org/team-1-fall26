@@ -324,6 +324,18 @@ def workspace_detail(request, workspace_id):
     )
 
     family = family_members([workspace])
+    # The admin has no membership to remove, even where an old row says otherwise.
+    membership_ids = dict(
+        workspace.memberships.exclude(user_id=workspace.primary_admin_id).values_list(
+            "user_id", "pk"
+        )
+    )
+    for member in family:
+        member["membership_id"] = membership_ids.get(member["user"].pk)
+    pending = pending_members(workspace)
+    for member in pending:
+        member.invite_url = invite_url(request, member)
+
     return render(
         request,
         "accounts/workspace_detail.html",
@@ -334,7 +346,7 @@ def workspace_detail(request, workspace_id):
             "google_unfinished": GOOGLE_CALENDAR_SESSION_KEY in request.session,
             "import_limit": limits.QUOTAS.google_events_per_connection,
             "family": family,
-            "pending": pending_members(workspace),
+            "pending": pending,
             "color_members": editable_members(request.user, workspace, family),
         },
     )
@@ -610,26 +622,9 @@ def manage_members(request, workspace_id):
                 )
             else:
                 report_invite(request, membership)
-                return redirect(
-                    "accounts:manage_members",
-                    workspace_id=workspace.id,
-                )
+                return redirect("accounts:workspace_detail", workspace_id=workspace.id)
     else:
         form = InviteMemberForm(workspace=workspace)
-
-    members = list(
-        workspace.memberships.exclude(
-            user_id=workspace.primary_admin_id
-        ).select_related("user")
-    )
-    pending = pending_members(workspace)
-    for member in pending:
-        member.invite_url = invite_url(request, member)
-
-    family = family_members([workspace])
-    membership_ids = {member.user_id: member.pk for member in members}
-    for member in family:
-        member["membership_id"] = membership_ids.get(member["user"].pk)
 
     return render(
         request,
@@ -637,9 +632,6 @@ def manage_members(request, workspace_id):
         {
             "workspace": workspace,
             "form": form,
-            "members": members,
-            "family": family,
-            "pending": pending,
         },
     )
 
@@ -699,7 +691,7 @@ def resend_invite(request, workspace_id, membership_id):
         messages.warning(request, refusal)
     else:
         report_invite(request, reissue_invite(membership))
-    return redirect("accounts:manage_members", workspace_id=workspace.id)
+    return redirect("accounts:workspace_detail", workspace_id=workspace.id)
 
 
 @login_required
@@ -720,14 +712,14 @@ def remove_member(request, workspace_id, membership_id):
         messages.error(request, str(error))
     else:
         if name is None:
-            messages.info(request, "That person is no longer in this family.")
+            messages.info(request, "That person is no longer in this workspace.")
         else:
             messages.success(
                 request,
                 f"{name} is no longer in {workspace.name}. "
                 "You can invite them again at any time.",
             )
-    return redirect("accounts:manage_members", workspace_id=workspace.id)
+    return redirect("accounts:workspace_detail", workspace_id=workspace.id)
 
 
 @login_required
@@ -751,7 +743,7 @@ def leave_workspace(request, workspace_id):
         )
         messages.success(
             request,
-            f"You left {workspace.name}. Your account and your other families "
+            f"You left {workspace.name}. Your account and your other workspaces "
             "haven't changed.",
         )
     return redirect("accounts:profile")
@@ -1483,7 +1475,7 @@ def family_home(request, workspace_id):
         workspace.save(
             update_fields=["home_location", "home_latitude", "home_longitude"]
         )
-        messages.success(request, "Family home removed.")
+        messages.success(request, "Home removed.")
         return redirect("accounts:family_home", workspace_id=workspace.pk)
     form = FamilyHomeForm(request.POST or None, initial=initial)
     if request.method == "POST" and form.is_valid():
@@ -1493,7 +1485,7 @@ def family_home(request, workspace_id):
         workspace.save(
             update_fields=["home_location", "home_latitude", "home_longitude"]
         )
-        messages.success(request, "Family home saved. Trips can now start from home.")
+        messages.success(request, "Home saved. Trips can now start from home.")
         # Back to the Family page, which only the primary admin has.
         if workspace.primary_admin_id == request.user.pk:
             return redirect("accounts:workspace_detail", workspace_id=workspace.pk)

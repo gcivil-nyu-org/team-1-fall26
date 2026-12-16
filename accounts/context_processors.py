@@ -105,8 +105,8 @@ def _shell(request):
         "checklists_url": (
             reverse("checklists:list", args=[workspace.pk]) if workspace else None
         ),
-        # Only the primary admin has a family page today; everyone else sees the family
-        # on the week, so they get no Family tab rather than a second Calendar (#224).
+        # Only the primary admin has a Members page today; everyone else sees the others
+        # on the week, so they get no Members tab rather than a second Calendar (#224).
         "family_url": (
             reverse("accounts:workspace_detail", args=[workspace.pk])
             if family and family["is_primary_admin"]
