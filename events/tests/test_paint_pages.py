@@ -313,7 +313,7 @@ class FamilyPageTests(FamilyMixin, TestCase):
     def setUp(self):
         self.client.force_login(self.ana)
 
-    def test_family_page_lists_members_in_their_colours_with_an_add_button(self):
+    def test_family_page_lists_members_in_their_colours_with_an_invite_form(self):
         response = self.client.get(
             reverse("accounts:workspace_detail", args=[self.workspace.pk])
         )
@@ -322,12 +322,11 @@ class FamilyPageTests(FamilyMixin, TestCase):
         self.assertContains(response, "3 members")
         self.assertContains(response, 'class="row" data-hue="a"')
         self.assertContains(response, "Parent, admin")
-        members_url = reverse("accounts:manage_members", args=[self.workspace.pk])
-        self.assertContains(response, f'href="{members_url}"', count=1)
-        self.assertNotContains(response, "invite-form")
-        members = self.client.get(members_url)
-        self.assertContains(members, f'action="{members_url}"', count=1)
-        self.assertContains(members, 'name="role"')
+        self.assertContains(
+            response,
+            f'action="{reverse("accounts:manage_members", args=[self.workspace.pk])}"',
+        )
+        self.assertContains(response, 'name="role"')
         self.assertContains(response, "Connect Google Calendar")
         self.assertContains(response, "Save colours")
 
