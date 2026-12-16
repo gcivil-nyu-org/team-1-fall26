@@ -83,7 +83,7 @@
         {% endif %}
 
         {% if show_trip %}
-            <details class="event-more"{% if is_today %} open{% endif %}>
+            <details class="event-more" open>
                 <summary>When to leave</summary>
                 <div class="trip" data-trip-url="{% url 'events:trip' event.pk %}" data-csrf="{{ csrf_token }}" data-location-script="{% asset 'events/location_autocomplete.js' %}" aria-live="polite">
                     <p class="trip-loading">Checking the MTA and when to leave…</p>

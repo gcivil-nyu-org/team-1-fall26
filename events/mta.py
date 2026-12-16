@@ -35,8 +35,8 @@ STATION_MATCH_METERS = 300
 
 # Which feed carries each line. Express variants (6X, 7X) ride with their local line.
 LINE_FEEDS = {
-    **dict.fromkeys(["A", "C", "E", "H", "FS"], "gtfs-ace"),
-    **dict.fromkeys(["B", "D", "F", "FX", "M"], "gtfs-bdfm"),
+    **dict.fromkeys(["A", "C", "E", "H"], "gtfs-ace"),
+    **dict.fromkeys(["B", "D", "F", "FX", "M", "FS"], "gtfs-bdfm"),
     **dict.fromkeys(["G"], "gtfs-g"),
     **dict.fromkeys(["J", "Z"], "gtfs-jz"),
     **dict.fromkeys(["N", "Q", "R", "W"], "gtfs-nqrw"),
@@ -229,7 +229,7 @@ def next_departures(
     exact parent station ids when the planner gave them. Matching trips that call at the
     boarding station before the alighting one picks the right platform group and
     direction without guessing from headsigns. Returns aware datetimes, or an empty list
-    when the line isn't covered or nothing matches.
+    when the line isn't covered or nothing matches. `limit=None` returns every train.
     """
     feed = feed_for_line(line)
     if not feed:
