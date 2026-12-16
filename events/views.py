@@ -768,7 +768,6 @@ def event_detail(request, pk):
             "ends_input": ends_input,
             "all_day_until": _all_day_until(event, ZoneInfo(timezone_name)),
             "other_timezone": timezone_name != timezone.get_current_timezone_name(),
-            "is_today": local_day == timezone.localdate(),
             "mode_chosen": mode_chosen,
             "shows_drivers": event.requires_transport and drives,
             "manages_drivers": driver_form is not None

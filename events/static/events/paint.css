@@ -375,11 +375,6 @@ dialog.sheet[open], dialog.confirm[open] { animation: rise .22s cubic-bezier(.16
 @container plan (44px <= height < 64px) and (width < 260px) {
   .plan:has(.driver-summary) time { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
-@container plan (height < 44px) {
-  .plan { white-space: nowrap; text-overflow: ellipsis; }
-  .plan b, .plan time { display: inline; }
-  .plan time::before { content: " · "; }
-}
 
 /* Wide: hours down the left, one column per member, plans placed by percentage (events/day.py). */
 @container day (width >= 720px) {
@@ -1117,6 +1112,24 @@ body.paint .time-entry-half button[aria-checked="true"], .time-entry-half button
 .plan .overlap-note { font-size: 12px; font-weight: 600; }
 @container plan (height < 64px) {
   .plan .overlap-note { display: none; }
+}
+/* A short plan has no room for a line each. These come after the day grid's own .plan rules, which
+   would otherwise win. Under 44px everything sits on one line; up to 64px the leave label moves to
+   the right of the name and time, so it isn't cut off at the bottom. */
+@container plan (height < 44px) {
+  .plan { display: flex; align-items: center; gap: 0 6px; padding-block: 0; white-space: nowrap; }
+  .plan b { flex: 0 1 auto; min-width: 0; }
+  .plan time { flex: none; }
+  .plan .leave-chip { flex: none; max-width: 70%; margin: 0 0 0 auto; }
+}
+/* In a narrow column the leave time matters more than the plan's hours, which the axis shows. */
+@container plan (height < 44px) and (width < 320px) {
+  .plan:has(.leave-chip:not([hidden])) time { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+@container plan (44px <= height < 64px) {
+  .plan:has(.leave-chip:not([hidden])) { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(60%); align-content: start; gap: 0 6px; }
+  .plan:has(.leave-chip:not([hidden])) > * { grid-column: 1; }
+  .plan:has(.leave-chip:not([hidden])) > .leave-chip { grid-column: 2; grid-row: 1; margin: 0; }
 }
 .colhead small.has-drives { color: var(--ink); font-weight: 600; }
 
