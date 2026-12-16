@@ -101,9 +101,12 @@
             const m = parseInt(parts[1], 10);
             if (isNaN(h) || isNaN(m)) return;
 
-            const nextH = (h + 1) % 24;
+            // One hour by default, kept inside the same day.
             const suggested =
-                String(nextH).padStart(2, "0") + ":" + String(m).padStart(2, "0");
+                h === 23
+                    ? "23:59"
+                    : String(h + 1).padStart(2, "0") + ":" + String(m).padStart(2, "0");
+            if (suggested === startVal) return;
 
             if (
                 !endTimeInput.value ||
@@ -165,6 +168,42 @@
         if (toggleEndDate) {
             toggleEndDate.addEventListener("change", updateEndDateVisibility);
         }
+
+        // A plan that starts and ends on one day needs an end after its start. Say so
+        // while the times are being typed; the server checks the same rule again.
+        const endTimeField = form.querySelector(".field-end-time");
+        const endTimeError = form.querySelector("[data-end-time-error]");
+
+        function checkEndTime() {
+            if (!endTimeError || !endTimeField) return;
+            const start = parseHhMm(startTimeInput ? startTimeInput.value : "");
+            const end = parseHhMm(endTimeInput ? endTimeInput.value : "");
+            const day = dateInput ? dateInput.value.trim() : "";
+            const endDay =
+                (endDateInput && (!toggleEndDate || toggleEndDate.checked)
+                    ? endDateInput.value.trim()
+                    : "") || day;
+            const tooEarly = Boolean(
+                start && end && endDay === day && end.hhmm <= start.hhmm
+            );
+            const message = endTimeError.textContent.trim();
+            // After a refused save the page already says it once.
+            const sent = endTimeField.querySelector(
+                ".errorlist:not([data-end-time-error])"
+            );
+            const saidAlready = Boolean(sent && sent.textContent.trim() === message);
+            if (saidAlready) sent.hidden = !tooEarly;
+            endTimeError.hidden = !tooEarly || saidAlready;
+            // The boxes people type in replace the real input (time_entry.js).
+            const box =
+                endTimeField.querySelector('[aria-label="Minutes"]') || endTimeInput;
+            if (box && box.setCustomValidity) {
+                box.setCustomValidity(tooEarly ? message : "");
+            }
+        }
+
+        form.addEventListener("input", checkEndTime);
+        form.addEventListener("change", checkEndTime);
 
         // Step 4: What kind of event it is decides which fields make sense. What was
         // typed in a hidden field stays until saving, so switching back loses nothing;
@@ -409,16 +448,6 @@
             return dt;
         }
 
-        function addDaysIso(isoDate, days) {
-            const dt = parseIsoDate(isoDate);
-            if (!dt) return "";
-            const next = new Date(dt.getTime() + days * 86400000);
-            const y = String(next.getUTCFullYear()).padStart(4, "0");
-            const m = String(next.getUTCMonth() + 1).padStart(2, "0");
-            const d = String(next.getUTCDate()).padStart(2, "0");
-            return `${y}-${m}-${d}`;
-        }
-
         function formatLongDate(dt) {
             return (
                 `${WEEKDAYS[dt.getUTCDay()]} ` +
@@ -608,11 +637,7 @@
                         : "";
 
                 if (startDateObj && startParsed && endParsed) {
-                    const effectiveEndIso =
-                        rawEndDate ||
-                        (endParsed.hhmm < startParsed.hhmm
-                            ? addDaysIso(dateVal, 1)
-                            : dateVal);
+                    const effectiveEndIso = rawEndDate || dateVal;
                     const endDateObj = parseIsoDate(effectiveEndIso);
                     const parts = [
                         `${formatLongDate(startDateObj)}, `,
@@ -742,6 +767,7 @@
         // Initialize state on load
         updateTimesVisibility();
         updateEndDateVisibility();
+        checkEndTime();
         updateLocationType();
         updateDriversVisibility();
         updateWhoSummary();

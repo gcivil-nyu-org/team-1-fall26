@@ -14,7 +14,7 @@
                     <label for="{{ form.workspace.id_for_label }}">Family</label>
                     {{ form.workspace }}
                     {{ form.workspace.errors }}
-                    <small>You can add events to families where you’re a parent.</small>
+                    <small>You can add events to any family you’re in.</small>
                 </div>
                 <div class="field">
                     <label for="{{ form.timezone.id_for_label }}">Time zone</label>
@@ -29,7 +29,7 @@
             </form>
         {% else %}
             <h2>No family to add events to yet</h2>
-            <p class="lede">You need to be a primary admin or an accepted parent in a family to add events. Start your own, or ask a parent to invite you.</p>
+            <p class="lede">You need to be in a family to add events. Start your own, or ask a parent to invite you.</p>
             <div class="actions start"><a class="btn" href="{% url 'accounts:create_workspace' %}">Start a family</a></div>
         {% endif %}
     </section>

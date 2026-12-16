@@ -228,6 +228,52 @@ class ChecklistTests(TestCase):
         self.assertTrue(item.is_completed)
         self.assertEqual(item.completed_by, kid)
 
+    def test_kid_adds_changes_ticks_and_removes_items(self):
+        kid = get_user_model().objects.create_user(username="helpfulkid")
+        Membership.objects.create(
+            workspace=self.workspace,
+            user=kid,
+            role=Membership.Role.KID,
+            invited_by=self.parent,
+            accepted_at=timezone.now(),
+        )
+        checklist = Checklist.objects.create(
+            title="Groceries", workspace=self.workspace, created_by=self.parent
+        )
+        self.client.force_login(kid)
+        detail = reverse("checklists:detail", args=[checklist.pk])
+        self.assertContains(
+            self.client.get(reverse("checklists:list", args=[self.workspace.pk])),
+            f'href="{detail}"',
+        )
+
+        response = self.client.post(
+            reverse("checklists:item_add", args=[checklist.pk]),
+            {"description": "Milk"},
+        )
+        self.assertRedirects(response, detail)
+        item = checklist.items.get()
+        self.assertContains(self.client.get(detail), "Milk")
+
+        toggle = reverse("checklists:item_toggle", args=[item.pk])
+        for completed, done in (("1", True), ("0", False)):
+            self.client.post(toggle, {"completed": completed})
+            item.refresh_from_db()
+            self.assertEqual(item.is_completed, done)
+
+        edit = reverse("checklists:item_edit", args=[item.pk])
+        self.assertContains(self.client.get(edit), "Save item")
+        self.client.post(edit, {"description": "Oat milk"})
+        self.assertContains(self.client.get(detail), "Oat milk")
+
+        self.client.force_login(self.parent)
+        self.assertContains(self.client.get(detail), "Oat milk")
+
+        self.client.force_login(kid)
+        self.client.post(reverse("checklists:item_delete", args=[item.pk]))
+        self.assertFalse(checklist.items.exists())
+        self.assertTrue(Checklist.objects.filter(pk=checklist.pk).exists())
+
     def test_kid_cannot_create_or_edit_checklists(self):
         User = get_user_model()
         kid = User.objects.create_user(
@@ -387,7 +433,7 @@ class ChecklistTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(Checklist.objects.filter(title="Invalid Checklist").exists())
 
-    def test_kid_cannot_delete_checklist_or_items(self):
+    def test_kid_cannot_delete_a_checklist(self):
         User = get_user_model()
         kid = User.objects.create_user(
             username="securitykid",
@@ -416,15 +462,6 @@ class ChecklistTests(TestCase):
         self.client.force_login(kid)
 
         response = self.client.post(reverse("checklists:delete", args=[checklist.pk]))
-        self.assertEqual(response.status_code, 403)
-
-        response = self.client.post(reverse("checklists:item_delete", args=[item.pk]))
-        self.assertEqual(response.status_code, 403)
-
-        response = self.client.post(
-            reverse("checklists:item_edit", args=[item.pk]),
-            {"description": "Unauthorized edit"},
-        )
         self.assertEqual(response.status_code, 403)
 
         item.refresh_from_db()

@@ -202,7 +202,17 @@ function buildFormDom() {
     const timesContainer = new FakeElement("div", {
         "data-progressive-times": "",
     });
-    timesContainer.append(startTime, endTime, toggleEndDate, endDateField);
+    const endTimeField = new FakeElement("div", { class: "field field-end-time" });
+    const endTimeError = new FakeElement("ul", {
+        "data-end-time-error": "",
+        hidden: "",
+    });
+    endTimeError.textContent = "End time must be later than start time.";
+    endTime.setCustomValidity = (message) => {
+        endTime.problem = message;
+    };
+    endTimeField.append(endTime, endTimeError);
+    timesContainer.append(startTime, endTimeField, toggleEndDate, endDateField);
 
     const tzInput = new FakeElement("input", {
         type: "hidden",
@@ -412,6 +422,7 @@ function buildFormDom() {
         doc,
         win,
         form,
+        endTimeError,
         radios,
         notice,
         allowClear,
@@ -606,4 +617,47 @@ test("the kind of event decides which fields show, and says what saving removes"
     pick("in_person");
     assert.equal(notice.hidden, true);
     assert.equal(allowClear.value, "");
+});
+
+test("an end that isn't after the start is refused until another end day is chosen", () => {
+    const dom = buildFormDom();
+    const set = (input, value) => {
+        input.value = value;
+        input.dispatchEvent({ type: "input", bubbles: true });
+        input.dispatchEvent({ type: "change", bubbles: true });
+    };
+    const refused = () => {
+        assert.equal(Boolean(dom.endTime.problem), !dom.endTimeError.hidden);
+        return !dom.endTimeError.hidden;
+    };
+    assert.equal(refused(), false);
+
+    set(dom.startTime, "18:00");
+    set(dom.endTime, "16:00");
+    assert.equal(refused(), true);
+    // Never shown as ending the next day.
+    assert.doesNotMatch(dom.reviewWhen.textContent, /Sun 6 Dec/);
+    set(dom.endTime, "18:00");
+    assert.equal(refused(), true);
+    set(dom.endTime, "18:30");
+    assert.equal(refused(), false);
+
+    set(dom.endTime, "02:00");
+    dom.toggleEndDate.checked = true;
+    dom.toggleEndDate.dispatchEvent({ type: "change", bubbles: true });
+    assert.equal(refused(), true);
+    set(dom.endDate, "2026-12-06");
+    assert.equal(refused(), false);
+    dom.toggleEndDate.checked = false;
+    dom.toggleEndDate.dispatchEvent({ type: "change", bubbles: true });
+    assert.equal(refused(), true);
+});
+
+test("the suggested end stays inside the same day", () => {
+    const dom = buildFormDom();
+    dom.endTime.value = "";
+    dom.startTime.value = "23:30";
+    dom.startTime.dispatchEvent({ type: "change", bubbles: true });
+    assert.equal(dom.endTime.value, "23:59");
+    assert.equal(dom.endTimeError.hidden, true);
 });

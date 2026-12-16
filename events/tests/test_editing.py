@@ -131,7 +131,7 @@ class EventEditingFormTests(TestCase):
         form = EventForm(data, instance=self.event, user=self.parent)
 
         self.assertFalse(form.is_valid())
-        self.assertIn("Fri 6 Nov", form.errors["end_date"][0])
+        self.assertIn("End time must be later", form.errors["end_time"][0])
 
     def test_shortening_is_allowed_once_confirmed(self):
         self._multi_day(7, 20)
@@ -160,16 +160,23 @@ class EventEditingFormTests(TestCase):
             form.event.ends_at, datetime(2026, 11, 8, 1, tzinfo=timezone.utc)
         )
 
-    def test_overnight_plan_with_blank_end_date_needs_no_confirmation(self):
-        # Thu 22:00 -> Fri 08:00 stays the same length, so nothing is lost.
+    def test_overnight_plan_needs_its_end_date(self):
+        # Thu 22:00 -> Fri 08:00 is never guessed from the times alone.
         self.event.starts_at = datetime(2026, 11, 6, 3, tzinfo=timezone.utc)
         self._multi_day(6, 8)
         data = {**self.data, "start_time": "22:00", "end_time": "08:00", "end_date": ""}
 
         form = EventForm(data, instance=self.event, user=self.parent)
 
-        self.assertTrue(form.is_valid(), form.errors)
+        self.assertFalse(form.is_valid())
+        self.assertIn("End time must be later", form.errors["end_time"][0])
         self.assertFalse(form.end_day_shortened)
+
+        form = EventForm(
+            {**data, "end_date": "2026-11-06"}, instance=self.event, user=self.parent
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.event.ends_at, self.event.ends_at)
 
     def test_edit_page_offers_to_shorten_after_refusal(self):
         self._multi_day(7, 20)
@@ -491,7 +498,7 @@ class EventEditingViewTests(TestCase):
     def test_invalid_details_stay_on_form_and_do_not_save(self):
         response = self.client.post(self.url, {**self.data, "end_time": "18:00"})
 
-        self.assertContains(response, "End time must be after start time.")
+        self.assertContains(response, "End time must be later than start time.")
         self.assertEqual(response.context["form"]["location"].value(), "Park")
         self.assertEventUnchanged()
 

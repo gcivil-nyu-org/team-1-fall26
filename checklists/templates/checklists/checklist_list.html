@@ -27,7 +27,7 @@
         {% empty %}
             <div class="empty-row">
                 <h3>No checklists yet</h3>
-                <p>Lists for packing, chores or groceries that the whole family can tick off.{% if can_manage %} <a href="{% url 'checklists:create' workspace.pk %}">Start the first one</a>.{% endif %}</p>
+                <p>Lists for packing, chores or groceries that the whole family can tick off.{% if can_manage %} <a href="{% url 'checklists:create' workspace.pk %}">Start the first one</a>.{% else %} Ask a parent to start one, then you can add to it.{% endif %}</p>
             </div>
         {% endfor %}
     </section>

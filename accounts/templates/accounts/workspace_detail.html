@@ -1,6 +1,6 @@
 {% extends 'events/_paint_page.html' %}
 {% load paint static %}
-{% block title %}{{ workspace.name }} members | Syncmily{% endblock %}
+{% block title %}Family | Syncmily{% endblock %}
 {% block content %}
     {% include 'events/_flashes.html' %}
     <div class="head">
@@ -14,7 +14,7 @@
     <div class="split">
         <div class="stack">
             <section class="panel" aria-labelledby="members-heading">
-                <h2 id="members-heading">Members</h2>
+                <h2 id="members-heading">Family</h2>
                 {% include 'accounts/_family_rows.html' %}
             </section>
             {% if pending %}

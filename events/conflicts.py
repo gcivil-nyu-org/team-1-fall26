@@ -1,6 +1,6 @@
 from django.db.models import Q
 
-from .access import event_participants
+from .access import event_participants, family_events
 from .models import Event
 
 
@@ -53,21 +53,35 @@ def scheduling_conflict_message(
     ends_at,
     participants,
     exclude_event_id=None,
+    viewer=None,
 ):
-    """Return a conflict warning when a confirmed event overlaps for any participant."""
+    """Return a conflict warning when a confirmed event overlaps for any participant.
+
+    With `viewer` (a kid), a plan they may not see is never named, and neither is the
+    person it belongs to.
+    """
     if workspace is None:
         return None
 
     participants = participants or list(event_participants(workspace))
-    conflict = find_overlapping_events(
+    conflicts = find_overlapping_events(
         workspace=workspace,
         starts_at=starts_at,
         ends_at=ends_at,
         participants=participants,
         exclude_event_id=exclude_event_id,
-    ).first()
+    )
+    conflict = conflicts.first()
     if conflict is None:
         return None
+    if viewer is not None:
+        conflict = conflicts.filter(pk__in=family_events(viewer).values("pk")).first()
+        if conflict is None:
+            return (
+                "Scheduling conflict: someone going already has another plan "
+                "during the selected time. "
+                "Choose another time, or tick Save anyway to keep both."
+            )
 
     conflict_participant_ids = set(conflict.participants.values_list("pk", flat=True))
     if not conflict_participant_ids and conflict.source == Event.Source.GOOGLE:

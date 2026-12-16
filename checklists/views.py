@@ -361,7 +361,7 @@ def checklist_delete(request, checklist_id):
 @require_POST
 @rate_limit("checklist_item_add")
 def item_add(request, checklist_id):
-    checklist = get_manageable_checklist(
+    checklist = get_viewable_checklist(
         request.user,
         checklist_id,
     )
@@ -419,7 +419,7 @@ def item_edit(request, item_id):
         pk=item_id,
     )
 
-    checklist = get_manageable_checklist(
+    checklist = get_viewable_checklist(
         request.user,
         item.checklist_id,
     )
@@ -492,7 +492,7 @@ def item_delete(request, item_id):
         pk=item_id,
     )
 
-    checklist = get_manageable_checklist(
+    checklist = get_viewable_checklist(
         request.user,
         item.checklist_id,
     )

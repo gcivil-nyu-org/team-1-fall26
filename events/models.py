@@ -315,7 +315,7 @@ class Event(CleanCoordinatesMixin, VersionedModel):
                         self.starts_at, self.ends_at, ZoneInfo(self.timezone_name)
                     )
                 elif self.ends_at <= self.starts_at:
-                    raise ValidationError("End time must be after start time.")
+                    raise ValidationError("End time must be later than start time.")
             except ValidationError as error:
                 errors["ends_at"] = error.messages
 

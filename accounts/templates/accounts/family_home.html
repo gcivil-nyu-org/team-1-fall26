@@ -2,7 +2,7 @@
 {% load paint %}
 {% block title %}Home | Syncmily{% endblock %}
 {% block content %}
-    {% if workspace.primary_admin_id == request.user.pk %}<p class="crumbs"><a href="{% url 'accounts:workspace_detail' workspace.pk %}">{{ workspace.name }} members</a> / Home</p>{% endif %}
+    {% if workspace.primary_admin_id == request.user.pk %}<p class="crumbs"><a href="{% url 'accounts:workspace_detail' workspace.pk %}">Family</a> / Home</p>{% endif %}
     {% include 'events/_flashes.html' %}
     <div class="head">
         <h1>Home</h1>

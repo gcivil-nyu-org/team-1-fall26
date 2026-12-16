@@ -150,7 +150,7 @@ class KidEventVisibilityTests(TestCase):
                 self.assertNotContains(response, "Date night")
                 self.assertNotContains(response, "Piano lesson")
                 self.assertNotContains(response, "Work meeting")
-                self.assertFalse(response.context["can_create"])
+                self.assertFalse(response.context["is_parent"])
 
     def test_kid_all_day_plan_only_lists_the_kid_in_the_calendar(self):
         start = self.family_dinner.starts_at.replace(
@@ -201,7 +201,7 @@ class KidEventVisibilityTests(TestCase):
         self.assertEqual(
             [lane["user"] for lane in response.context["day"]["lanes"]], [self.kid]
         )
-        self.assertFalse(response.context["can_create"])
+        self.assertFalse(response.context["is_parent"])
 
     def test_kid_week_shows_only_their_row_and_plans(self):
         self.client.force_login(self.kid)
@@ -316,12 +316,11 @@ class KidEventVisibilityTests(TestCase):
 
     def test_parent_only_pages_answer_403_for_a_kid_in_the_family(self):
         """#192: a kid gets one consistent "no access" (403) on every parent-only
-        page for their own family, like the Members page, not a "not found"."""
+        page for their own family, like the Family page, not a "not found"."""
         self.client.force_login(self.kid)
         for url in (
             reverse("events:edit", args=[self.family_dinner.pk]),
             reverse("events:delete", args=[self.family_dinner.pk]),
-            reverse("events:workspace_create", args=[self.workspace.pk]),
             reverse("checklists:create", args=[self.workspace.pk]),
             reverse("accounts:manage_members", args=[self.workspace.pk]),
         ):
