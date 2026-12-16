@@ -471,6 +471,7 @@ class StateAbuseTests(TestCase):
 
     def test_control_LOGIC_kid_cannot_touch_parents_events(self):
         event = self._event()
+        Event.objects.filter(pk=event.pk).update(transport_mode="transit")
         client = client_for(self.kid)
         for name, data in (
             ("events:edit", self._edit_post(event, title="Hacked")),

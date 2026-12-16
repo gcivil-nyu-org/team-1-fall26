@@ -740,7 +740,8 @@ def build_trip(event, user, origin=None, now=None):
         "previous": previous,
         # The card only asks whether a home is set; a kid gets no address or pin.
         "home": home if can_set_home else bool(home),
-        "is_transit": event.transport_mode == Event.TransportMode.TRANSIT,
+        "is_transit": event.has_place
+        and event.transport_mode == Event.TransportMode.TRANSIT,
         "can_set_home": can_set_home,
         "maps_url": maps_url(origin, event, share_origin=not hide_home),
     }

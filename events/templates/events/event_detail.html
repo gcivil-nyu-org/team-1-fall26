@@ -38,6 +38,39 @@
                     </details>
                 </li>
             {% endif %}
+            {% if event.is_online %}
+                <li>
+                    {% include 'events/_fact_icon.html' with icon='video' %}
+                    <div class="fact">
+                        <span class="sr-only">Online: </span><b>{{ event.meeting_label }}</b>
+                        {% if link_form %}
+                            <details class="link-edit" data-meeting-link{% if link_form.errors %} open{% endif %}>
+                                <summary>{% if event.meeting_url %}Change link{% else %}Add meeting link{% endif %}</summary>
+                                <form method="post" action="{% url 'events:detail' event.pk %}?timezone={{ timezone_name|urlencode }}">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="meeting_link">
+                                    <label class="sr-only" for="{{ link_form.meeting_url.id_for_label }}">Meeting link</label>
+                                    {{ link_form.meeting_url }}
+                                    {{ link_form.meeting_url.errors }}
+                                    <div class="link-edit-actions">
+                                        <button class="btn" type="submit">Save link</button>
+                                        {% if event.meeting_url %}<button class="btn btn-quiet" type="submit" name="remove" value="on">Remove link</button>{% endif %}
+                                    </div>
+                                </form>
+                            </details>
+                        {% elif not event.join_url %}
+                            <small>No link added yet</small>
+                        {% endif %}
+                    </div>
+                    {% if event.join_url %}<a class="btn join-link" href="{{ event.join_url }}" target="_blank" rel="noopener noreferrer">Join meeting<span class="sr-only"> (opens a new tab)</span></a>{% endif %}
+                </li>
+            {% endif %}
+            {% if event.location_type == 'home' %}
+                <li>
+                    {% include 'events/_fact_icon.html' with icon='home' %}
+                    <div class="fact"><span class="sr-only">Where: </span><b>At home</b></div>
+                </li>
+            {% endif %}
             <li>
                 {% include 'events/_fact_icon.html' with icon='who' %}
                 <div class="fact pills">

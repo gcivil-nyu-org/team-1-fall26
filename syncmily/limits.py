@@ -67,6 +67,8 @@ class TextLengths:
 
     event_title: int = 200
     event_location: int = 255
+    meeting_platform: int = 60
+    meeting_url: int = 1000  # Teams links run to several hundred characters
     checklist_title: int = 150
     checklist_item: int = 255
     family_name: int = 100

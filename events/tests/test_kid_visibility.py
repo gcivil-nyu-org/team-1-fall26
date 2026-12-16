@@ -310,7 +310,7 @@ class KidEventVisibilityTests(TestCase):
         response = self.client.get(
             reverse("events:workspace_create", args=[self.workspace.pk])
         )
-        self.assertContains(response, "Parents can see all family plans.")
+        self.assertContains(response, "Parents can see every plan.")
         self.assertContains(response, "Kids see plans they’re included in")
         self.assertNotContains(response, "Everyone in Reyes can see it.")
 

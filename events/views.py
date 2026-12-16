@@ -56,13 +56,14 @@ from .forms import (
     PlaceDetailsForm,
     PlaceQueryForm,
     PrefillForm,
+    MeetingLinkForm,
     TransportModeForm,
     TripStartForm,
 )
 from .models import Event, TripStart
 from .services.event_ocr import EventOCRError, ocr_available, scan_event_image
 from .travel_conflicts import find_travel_checks
-from . import places
+from . import meetings, places
 from .trip import build_trip, marker_data
 from .timeline import (
     build_day_timeline,
@@ -97,9 +98,12 @@ EDITABLE_FIELDS = (
     "starts_at",
     "ends_at",
     "timezone_name",
+    "location_type",
     "location",
     "latitude",
     "longitude",
+    "meeting_platform",
+    "meeting_url",
     "transport_mode",
     "is_tentative",
     "requires_transport",
@@ -287,7 +291,10 @@ def create_event(request, workspace_id=None):
                                 "title": event_details.title,
                                 "starts_at": event_details.starts_at,
                                 "ends_at": event_details.ends_at,
+                                "location_type": event_details.location_type,
                                 "location": event_details.location,
+                                "meeting_platform": event_details.meeting_platform,
+                                "meeting_url": event_details.meeting_url,
                                 "timezone_name": event_details.timezone_name,
                                 "transport_mode": event_details.transport_mode,
                                 "requires_transport": event_details.requires_transport,
@@ -416,9 +423,12 @@ def edit_event(request, pk):
                             "starts_at",
                             "ends_at",
                             "timezone_name",
+                            "location_type",
                             "location",
                             "latitude",
                             "longitude",
+                            "meeting_platform",
+                            "meeting_url",
                             "transport_mode",
                             "is_tentative",
                             "requires_transport",
@@ -611,6 +621,8 @@ def set_transport_mode(request, pk):
     mode_form = TransportModeForm(request.POST)
     if not mode_form.is_valid():
         return HttpResponseBadRequest("Choose car, subway or bus, walking or cycling.")
+    if not event.has_place:
+        return HttpResponseBadRequest("This event has no place to travel to.")
     mode = mode_form.cleaned_data["transport_mode"]
     if event.transport_mode != mode:
         event.transport_mode = mode
@@ -629,6 +641,37 @@ def _all_day_until(event, zone):
     if starts_at.time() != dt_time() or ends_at.time() != dt_time():
         return None
     return ends_at.date() - timedelta(days=1)
+
+
+def _back_to_event(event, timezone_name):
+    detail_url = reverse("events:detail", args=[event.pk])
+    return redirect(f"{detail_url}?{urlencode({'timezone': timezone_name})}")
+
+
+def _save_meeting_link(request, event, link_form, timezone_name):
+    """Store, change or (when blank) remove an event's meeting link. Only the link and
+    the app's name are written, so it can't undo someone else's edit."""
+    url = link_form.cleaned_data["meeting_url"]
+    with transaction.atomic():
+        current = get_object_or_404(Event.objects.select_for_update(), pk=event.pk)
+        if not current.is_online:
+            messages.error(request, "This event no longer has an online meeting.")
+            return _back_to_event(event, timezone_name)
+        if current.meeting_url != url:
+            had_link = bool(current.meeting_url)
+            current.meeting_url = url
+            current.meeting_platform = meetings.platform_name(
+                url, current.meeting_platform
+            )
+            current.save(
+                update_fields=["meeting_url", "meeting_platform", "updated_at"]
+            )
+            if not url:
+                done = "Meeting link removed."
+            else:
+                done = "Meeting link updated." if had_link else "Meeting link added."
+            messages.success(request, done)
+    return _back_to_event(event, timezone_name)
 
 
 @login_required(login_url="accounts:login")
@@ -664,15 +707,45 @@ def event_detail(request, pk):
         .filter(pk=event.workspace_id)
         .exists()
     )
+    can_edit = can_manage_drivers and event.source == Event.Source.SYNCMILY
     driver_form = None
     if request.method == "POST" and not can_manage_drivers:
         raise PermissionDenied
-    if can_manage_drivers:
+    posts_link = (
+        request.method == "POST"
+        and Params(request.POST).choice(
+            "action", ("drivers", "meeting_link"), "drivers"
+        )
+        == "meeting_link"
+    )
+    posts_drivers = request.method == "POST" and not posts_link
+    if posts_link and not can_edit:
+        raise PermissionDenied
+    link_form = None
+    if can_edit and event.is_online:
+        link_form = MeetingLinkForm(
+            request.POST if posts_link else None,
+            initial={"meeting_url": event.meeting_url},
+        )
+    if posts_link:
+        limited = _event_write_limited(request)
+        if limited is not None:
+            return limited
+        if link_form is None:
+            # Someone changed the kind of event while this page was open.
+            messages.error(request, "This event no longer has an online meeting.")
+            return _back_to_event(event, timezone_name)
+        if link_form.is_valid():
+            return _save_meeting_link(request, event, link_form, timezone_name)
+    if posts_drivers and not event.has_place:
+        messages.error(request, "This event no longer has a place to travel to.")
+        return _back_to_event(event, timezone_name)
+    if can_manage_drivers and event.has_place:
         driver_form = EventDriverForm(
-            request.POST if request.method == "POST" else None,
+            request.POST if posts_drivers else None,
             instance=event,
         )
-        if request.method == "POST":
+        if posts_drivers:
             if driver_form.is_valid():
                 try:
                     with transaction.atomic():
@@ -683,9 +756,7 @@ def event_detail(request, pk):
                     )
                 else:
                     messages.success(request, "Driver assignments saved.")
-                    detail_url = reverse("events:detail", args=[event.pk])
-                    query = urlencode({"timezone": timezone_name})
-                    return redirect(f"{detail_url}?{query}")
+                    return _back_to_event(event, timezone_name)
             try:
                 event.refresh_from_db()
             except Event.DoesNotExist:
@@ -731,7 +802,6 @@ def event_detail(request, pk):
         members.get(person.pk, {"user": person})
         for person in participants_in_order(event)
     ]
-    can_edit = can_manage_drivers and event.source == Event.Source.SYNCMILY
     time_conflict = (
         request.session.pop(f"change_time_conflict:{event.pk}", None)
         if request.method == "GET" and can_edit
@@ -739,10 +809,10 @@ def event_detail(request, pk):
     )
     starts_input = _local_input(event.starts_at, ZoneInfo(event.timezone_name))
     ends_input = _local_input(event.ends_at, ZoneInfo(event.timezone_name))
-    # Every event stores a way of getting there. It only means something once the form
-    # asked for it, which needs a place; an imported event was never asked.
-    mode_chosen = event.has_directions and event.source == Event.Source.SYNCMILY
-    drives = event.transport_mode == Event.TransportMode.DRIVING or not mode_chosen
+    mode_chosen = event.has_place and bool(event.transport_mode)
+    # A ride goes by car, so its controls stay out of the way once the plan is to go
+    # by subway, on foot or by bike.
+    drives = event.transport_mode in ("", Event.TransportMode.DRIVING)
     if isinstance(time_conflict, dict):
         starts_input = time_conflict.get("starts_input", starts_input)
         ends_input = time_conflict.get("ends_input", ends_input)
@@ -763,6 +833,7 @@ def event_detail(request, pk):
             "can_create": can_manage_drivers,
             "can_edit": can_edit,
             "driver_form": driver_form,
+            "link_form": link_form,
             "time_conflict": bool(time_conflict),
             "starts_input": starts_input,
             "ends_input": ends_input,
@@ -773,7 +844,8 @@ def event_detail(request, pk):
             "manages_drivers": driver_form is not None
             and (drives or event.requires_transport or bool(driver_form.errors)),
             # The leave-by card only makes sense for an upcoming event with a map pin.
-            "show_trip": event.has_valid_coordinates
+            "show_trip": event.has_place
+            and event.has_valid_coordinates
             and event.transport_mode == Event.TransportMode.TRANSIT
             and event.starts_at > timezone.now(),
             "workspace_url": (

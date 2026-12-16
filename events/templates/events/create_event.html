@@ -97,7 +97,7 @@
             </div>
         {% endif %}
         {% if not can_save %}
-            <p class="notice">You can try this form here. To save an event, choose a family where you’re a parent.</p>
+            <p class="notice">You can try this form here. To save an event, choose a workspace where you’re a parent.</p>
         {% endif %}
 
         <div class="field field-title">
@@ -143,7 +143,7 @@
             <fieldset class="who-pick" aria-describedby="who-help">
                 <legend id="participants-heading">Who’s going</legend>
                 {% if event.private_after_removal %}
-                    <p class="span" data-private-after-removal>Only parents see this plan now, because the person going left the family. Saving with nobody picked makes it a plan for all members; pick people to keep it to them.</p>
+                    <p class="span" data-private-after-removal>Only parents see this plan now, because the person going left the workspace. Saving with nobody picked makes it a plan for all members; pick people to keep it to them.</p>
                 {% endif %}
                 <div class="who-summary" data-who-summary>
                     <div class="who-chips" data-who-chips>
@@ -161,31 +161,62 @@
                             <label{% if member.hue %} data-hue="{{ member.hue }}"{% if member.custom_color %} style="--hue: {{ member.custom_color }}"{% endif %}{% endif %}>{{ choice.tag }}<span class="sw" aria-hidden="true"></span><span translate="no">{% if member %}{{ member.user|person }}{% else %}{{ choice.choice_label }}{% endif %}</span></label>
                             {% endwith %}
                         {% empty %}
-                            <p class="span">No family members can be picked yet.</p>
+                            <p class="span">No members can be picked yet.</p>
                         {% endfor %}
                     </div>
-                    <small id="who-help">Parents can see all family plans. Kids see plans they’re included in and plans for all members. Pick nobody to include all members.</small>
+                    <small id="who-help">Parents can see every plan. Kids see plans they’re included in and plans for all members. Pick nobody to include all members.</small>
                 </div>
                 {{ form.participants.errors }}
             </fieldset>
         {% endif %}
 
-        <div class="field field-location">
-            <label for="{{ form.location.id_for_label }}">Where <span class="opt">optional</span></label>
+        <fieldset class="place-pick" data-place-pick>
+            <legend>Where is it?</legend>
+            <div class="place-kinds">
+                {% for radio, clears in form.location_choices %}
+                    <label for="{{ radio.id_for_label }}"{% if clears %} data-clears="{{ clears }}"{% endif %}>{{ radio.tag }}<span>{{ radio.choice_label }}</span></label>
+                {% endfor %}
+            </div>
+            {{ form.location_type.errors }}
+            <p class="notice place-clears" data-clear-notice role="status" hidden></p>
+            {% if form.needs_clear_consent %}
+                <label class="check clear-anyway"><input type="checkbox" name="allow_clear" value="on"> Yes, remove {{ form.clears }}</label>
+            {% else %}
+                <input type="hidden" name="allow_clear" value="" data-allow-clear>
+            {% endif %}
+        </fieldset>
+
+        <div class="field field-location" data-place-section{% if not form.shows_place %} hidden{% endif %}>
+            <label for="{{ form.location.id_for_label }}">Place <span class="opt">optional</span></label>
             {{ form.location }}
             {{ form.location.errors }}
         </div>
 
-        <div class="progressive-location-details" data-progressive-location-details {% if not form.location.value and not form.transport_mode.errors and not form.requires_transport.errors and not form.dropoff_driver.errors and not form.pickup_driver.errors %}hidden{% endif %}>
+        <div class="meeting-fields" data-meeting-section{% if not form.shows_meeting %} hidden{% endif %}>
+            <div class="field field-meeting-platform">
+                <label for="{{ form.meeting_platform.id_for_label }}">Meeting app <span class="opt">optional</span></label>
+                {{ form.meeting_platform }}
+                <datalist id="meeting-platforms">{% for name in form.meeting_platforms %}<option value="{{ name }}"></option>{% endfor %}</datalist>
+                {{ form.meeting_platform.errors }}
+            </div>
+            <div class="field field-meeting-url">
+                <label for="{{ form.meeting_url.id_for_label }}">Meeting link <span class="opt">optional</span></label>
+                {{ form.meeting_url }}
+                <small>{{ form.meeting_url.help_text }}</small>
+                {{ form.meeting_url.errors }}
+            </div>
+        </div>
+
+        <div class="progressive-location-details" data-progressive-location-details {% if not form.shows_transport %}hidden{% endif %}>
             <div class="field field-transport">
-                <label for="{{ form.transport_mode.id_for_label }}">How are you getting there?</label>
+                <label for="{{ form.transport_mode.id_for_label }}">How are you getting there? <span class="opt">optional</span></label>
                 {{ form.transport_mode }}
                 <small>Used to check there’s time to travel between plans.</small>
                 {{ form.transport_mode.errors }}
             </div>
 
             {% if form.requires_transport %}
-                <div class="field check-field field-ride-toggle">
+                <div class="field check-field field-ride-toggle" data-ride-section{% if not form.shows_ride %} hidden{% endif %}>
                     <div class="check">
                         {{ form.requires_transport }}
                         <label for="{{ form.requires_transport.id_for_label }}">Someone needs a ride<small>Choose who drives members there and back.</small></label>
@@ -225,8 +256,9 @@
                 <div class="facts">
                     <div class="row"><div class="grow"><b data-review-title>{{ event_details.title }}</b><small data-review-when>{{ event_details.starts_at|date:"l j F" }}, {{ event_details.starts_at|clock }} to {% if event_details.starts_at|date:"Y-m-d" != event_details.ends_at|date:"Y-m-d" %}{{ event_details.ends_at|date:"D j M" }}, {% endif %}{{ event_details.ends_at|clock }} ({{ timezone_name }})</small></div></div>
                     <div class="row"><div class="grow"><b>Who’s going</b><small translate="no" data-review-participants>{% for participant in form.cleaned_data.participants %}{{ participant|person }}{% if not forloop.last %}, {% endif %}{% empty %}All members{% endfor %}</small></div></div>
-                    <div class="row"><div class="grow"><b>Where</b><small data-review-where>{{ event_details.location|default:"No place set" }}{% if event_details.location %}, {{ event_details.get_transport_mode_display|lower }}{% endif %}</small></div></div>
-                    <div class="row"><div class="grow"><b>Drivers</b><small data-review-drivers>{% if event_details.requires_transport %}{% include "events/_driver_summary.html" with event=event_details %}{% else %}No transportation requested{% endif %}</small></div></div>
+                    <div class="row"><div class="grow"><b>Where</b><small data-review-where>{{ event_details.place_label|default:"No place set" }}{% if event_details.transport_mode %}, {{ event_details.get_transport_mode_display|lower }}{% endif %}</small></div></div>
+                    <div class="row" data-review-link-row{% if not event_details.is_online %} hidden{% endif %}><div class="grow"><b>Meeting link</b><small data-review-link>{{ event_details.meeting_url|default:"Not added yet. You can add it later." }}</small></div></div>
+                    <div class="row" data-review-drivers-row{% if not event_details.requires_transport %} hidden{% endif %}><div class="grow"><b>Drivers</b><small data-review-drivers>{% if event_details.requires_transport %}{% include "events/_driver_summary.html" with event=event_details %}{% else %}No transportation requested{% endif %}</small></div></div>
                     <div class="row"><div class="grow"><b>Status</b><small data-review-status-label>{% if event_details.is_tentative %}Not confirmed yet{% else %}Confirmed{% endif %}</small></div></div>
                 </div>
                 {% if travel_checks %}
@@ -355,9 +387,17 @@
                         <span class="k">End Time</span>
                         <span class="grow ocr-val" data-ocr-val="end_time"></span>
                     </div>
-                    <div class="row">
+                    <div class="row" data-ocr-row="location">
                         <span class="k">Location</span>
                         <span class="grow ocr-val" data-ocr-val="location"></span>
+                    </div>
+                    <div class="row" data-ocr-row="meeting_platform" hidden>
+                        <span class="k">Meeting app</span>
+                        <span class="grow ocr-val" data-ocr-val="meeting_platform"></span>
+                    </div>
+                    <div class="row" data-ocr-row="meeting_url" hidden>
+                        <span class="k">Meeting link</span>
+                        <span class="grow ocr-val" data-ocr-val="meeting_url"></span>
                     </div>
                 </div>
 

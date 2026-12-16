@@ -11,7 +11,7 @@
         <div>
             <p class="my-day-date">{% if briefing.is_today %}Today, {% else %}Tomorrow, {% endif %}{{ briefing.day|date:"l j F" }}</p>
             <h2 id="my-day-title" tabindex="-1">{% if briefing.is_today %}Your day{% else %}Your day tomorrow{% endif %}, <span translate="no">{{ request.user|person }}</span></h2>
-            <p class="my-day-lede">{% with count=briefing.items|length %}{% if briefing.for_parent %}{% if briefing.is_today %}{% if count == 1 %}1 family plan left today.{% else %}{{ count }} family plans left today.{% endif %}{% elif briefing.done_today %}The family is done for today. Here’s tomorrow.{% else %}A free day for the family. Here’s tomorrow.{% endif %}{% else %}{% if briefing.is_today %}{% if count == 1 %}You have 1 plan left today.{% else %}You have {{ count }} plans left today.{% endif %}{% elif briefing.done_today %}You’re all done for today. Here’s tomorrow.{% else %}Today is a free day. Here’s tomorrow.{% endif %}{% endif %}{% endwith %}</p>
+            <p class="my-day-lede">{% with count=briefing.items|length %}{% if briefing.for_parent %}{% if briefing.is_today %}{% if count == 1 %}1 plan left today.{% else %}{{ count }} plans left today.{% endif %}{% elif briefing.done_today %}Everyone is done for today. Here’s tomorrow.{% else %}A free day for everyone. Here’s tomorrow.{% endif %}{% else %}{% if briefing.is_today %}{% if count == 1 %}You have 1 plan left today.{% else %}You have {{ count }} plans left today.{% endif %}{% elif briefing.done_today %}You’re all done for today. Here’s tomorrow.{% else %}Today is a free day. Here’s tomorrow.{% endif %}{% endif %}{% endwith %}</p>
         </div>
         <button class="x" type="button" data-close aria-label="Close"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg></button>
     </div>
@@ -37,7 +37,9 @@
                     <b>{{ event.title }}</b>
                     {% if event.is_tentative %}<span class="my-day-maybe">Not sure yet</span>{% endif %}
                     {% if briefing.for_parent %}<span class="my-day-who">{% for person in item.people %}{% if person == request.user %}You{% else %}<span translate="no">{{ person|person }}</span>{% endif %}{% if not forloop.last %}, {% endif %}{% empty %}All members{% endfor %}</span>{% endif %}
-                    {% if event.location %}<span class="my-day-where"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 14.5s4.5-4.2 4.5-8a4.5 4.5 0 0 0-9 0c0 3.8 4.5 8 4.5 8z" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="6.5" r="1.6" fill="currentColor"/></svg>{{ event.location }}</span>{% endif %}
+                    {% if event.has_directions %}<span class="my-day-where"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 14.5s4.5-4.2 4.5-8a4.5 4.5 0 0 0-9 0c0 3.8 4.5 8 4.5 8z" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="6.5" r="1.6" fill="currentColor"/></svg>{{ event.directions_location }}</span>{% endif %}
+                    {% if event.is_online %}<span class="my-day-where"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="10.5" height="10" rx="2"/><path d="m13 8.75 4.5-2.5v7.5L13 11.25"/></svg>{{ event.meeting_label }}{% if event.join_url %} <a class="my-day-join" href="{{ event.join_url }}" target="_blank" rel="noopener noreferrer">Join meeting<span class="sr-only"> for {{ event.title }} (opens a new tab)</span></a>{% endif %}</span>{% endif %}
+                    {% if event.location_type == 'home' %}<span class="my-day-where"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 9.5 7-6 7 6M5 8v8.5h10V8"/></svg>At home</span>{% endif %}
                     {% for clash in item.clashes %}<span class="my-day-flag">Overlaps {{ clash.event.title }} for {% for person in clash.people %}{% if person == request.user %}you{% else %}<span translate="no">{{ person|person }}</span>{% endif %}{% if not forloop.last %} and {% endif %}{% endfor %}</span>{% endfor %}
                     {% if event.requires_transport %}
                         <dl class="my-day-ride">
@@ -49,13 +51,13 @@
                                         {% csrf_token %}
                                         <input type="hidden" name="next" value="{{ request.get_full_path }}">
                                         <select id="my-day-mode-{{ event.pk }}" name="transport_mode">
-                                            {% for value, label in briefing.transport_modes %}<option value="{{ value }}"{% if value == event.transport_mode %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                                            {% if not event.transport_mode %}<option value="" selected disabled>Not set</option>{% endif %}{% for value, label in briefing.transport_modes %}<option value="{{ value }}"{% if value == event.transport_mode %} selected{% endif %}>{{ label }}</option>{% endfor %}
                                         </select>
                                         <button class="btn" type="submit" data-mode-confirm>Confirm</button>
                                         <span class="my-day-saved" role="status"></span>
                                     </form>
                                 </dd></div>
-                            {% else %}
+                            {% elif event.transport_mode %}
                                 <div><dt>Getting there</dt><dd>{{ event.get_transport_mode_display }}</dd></div>
                             {% endif %}
                         </dl>

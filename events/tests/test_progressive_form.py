@@ -82,7 +82,7 @@ class ProgressiveEventFormTests(TestCase):
         self.assertContains(response, "What are we planning?")
         self.assertContains(response, 'placeholder="Add an event title"')
         self.assertContains(response, "When?")
-        self.assertContains(response, 'Where <span class="opt">optional</span>')
+        self.assertContains(response, 'Place <span class="opt">optional</span>')
 
         # Times container hidden initially
         self.assertContains(response, "data-progressive-times hidden")
@@ -302,7 +302,7 @@ class ProgressiveEventFormTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(
             response,
-            "To save an event, choose a family where you’re a parent.",
+            "To save an event, choose a workspace where you’re a parent.",
         )
 
     def test_review_panel_exposes_live_sync_markers_and_cancelling_edit_does_not_save(

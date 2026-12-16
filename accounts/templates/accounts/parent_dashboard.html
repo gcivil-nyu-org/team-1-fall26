@@ -67,7 +67,7 @@
         {% endif %}
             <h2 id="coming-heading"{% if rail %} class="rail-next"{% endif %}>Coming up</h2>
             {% for event in upcoming_events %}
-                <a class="row" href="{% url 'events:detail' event.pk %}{% if timezone_query %}?{{ timezone_query }}{% endif %}" data-dialog><div class="grow">{{ event.title }}<small>{{ event.starts_at|date:"D j M" }}, <time data-clock="{{ event.starts_at|date:'H:i' }}">{{ event.starts_at|date:"H:i" }}</time>{% if event.location %} · {{ event.location }}{% endif %}</small></div></a>
+                <a class="row" href="{% url 'events:detail' event.pk %}{% if timezone_query %}?{{ timezone_query }}{% endif %}" data-dialog><div class="grow">{{ event.title }}<small>{{ event.starts_at|date:"D j M" }}, <time data-clock="{{ event.starts_at|date:'H:i' }}">{{ event.starts_at|date:"H:i" }}</time>{% if event.place_label %} · {{ event.place_label }}{% endif %}</small></div></a>
             {% empty %}
                 <p class="sub">Nothing on the calendar yet.</p>
             {% endfor %}

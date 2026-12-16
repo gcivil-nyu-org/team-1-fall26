@@ -9,6 +9,7 @@ from google.auth.exceptions import RefreshError
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 
+from events import meetings
 from events.models import Event
 from syncmily import limits
 from syncmily.safety import validate_event_window
@@ -126,6 +127,32 @@ def _imported_text(value, field_name):
     return truncate_graphemes(clean_visible_text(value), max_length)
 
 
+def _imported_place(value, event):
+    """Where an imported event happens. Google has one line for it, and people often
+    paste a meeting link there: that is a meeting, not a place to travel to."""
+    place, platform, url = meetings.split_imported_place(clean_visible_text(value))
+    if not platform:
+        return {
+            "location_type": Event.LocationType.IN_PERSON,
+            "location": _imported_text(value, "location"),
+            "meeting_platform": "",
+            "meeting_url": "",
+        }
+    # A ride or a way of getting there arranged here is kept, so the event stays one
+    # that people can travel to.
+    travels = event is not None and (event.requires_transport or event.transport_mode)
+    return {
+        "location_type": (
+            Event.LocationType.HYBRID
+            if place or travels
+            else Event.LocationType.VIRTUAL
+        ),
+        "location": _imported_text(place, "location"),
+        "meeting_platform": platform,
+        "meeting_url": url,
+    }
+
+
 def _import_window_ok(starts_at, ends_at, zone_name):
     """True when the plan sits inside 1900-2100 (a long plan is fine for an import)."""
     try:
@@ -241,11 +268,11 @@ def _import_item(connection, item, calendar_timezone, existing, event):
         "starts_at": starts_at,
         "ends_at": ends_at,
         "timezone_name": timezone_name,
-        "location": _imported_text(item.get("location"), "location"),
         # Google marks unconfirmed events "tentative"; keep that on our side.
         "is_tentative": item.get("status") == "tentative",
     }
     external_id = item["id"]
+    fields.update(_imported_place(item.get("location"), event))
     if event is None:
         existing[external_id] = Event.objects.create(
             created_by=connection.user,
