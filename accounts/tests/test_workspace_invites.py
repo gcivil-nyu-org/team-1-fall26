@@ -1,6 +1,6 @@
 """One account in several families: inviting, accepting, switching and leaving."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -389,26 +389,46 @@ class ManyFamiliesTests(FamilyCase):
                 members.status_code, 200 if workspace == self.home else 403
             )
 
+    @override_settings(TIME_ZONE="America/New_York")
     def test_switching_shows_only_the_active_family(self):
-        for workspace in self.places:
-            self.plan(workspace, f"{workspace.name} plan")
-        for workspace in self.places:
-            self.switch(workspace)
-            for path in (
-                reverse("accounts:dashboard"),
-                reverse("events:list") + "?view=upcoming",
-                reverse("events:list") + "?view=month",
-                reverse("events:list") + "?view=day",
+        for now in (
+            datetime(2026, 12, 15, 17, tzinfo=UTC),
+            datetime(2026, 12, 16, 4, 30, tzinfo=UTC),
+            datetime(2027, 1, 1, 4, 30, tzinfo=UTC),
+        ):
+            with self.subTest(now=now), patch(
+                "django.utils.timezone.now", return_value=now
             ):
-                page = self.browser.get(path)
-                for other in self.places:
-                    check = (
-                        self.assertContains
-                        if other == workspace
-                        else self.assertNotContains
-                    )
-                    check(page, f"{other.name} plan")
-            self.assertEqual(page.context["shell"]["workspace"], workspace)
+                self.browser = self.client_for(self.maya)
+                plans = {
+                    workspace: self.plan(workspace, f"{workspace.name} plan")
+                    for workspace in self.places
+                }
+                for workspace in self.places:
+                    self.switch(workspace)
+                    event_date = timezone.localdate(
+                        plans[workspace].starts_at
+                    ).isoformat()
+                    for path, params in (
+                        (reverse("accounts:dashboard"), {}),
+                        (reverse("events:list"), {"view": "upcoming"}),
+                        (reverse("events:list"), {"view": "month", "date": event_date}),
+                        (reverse("events:list"), {"view": "day", "date": event_date}),
+                    ):
+                        with self.subTest(
+                            workspace=workspace.name, path=path, params=params
+                        ):
+                            page = self.browser.get(path, params)
+                            for other in self.places:
+                                check = (
+                                    self.assertContains
+                                    if other == workspace
+                                    else self.assertNotContains
+                                )
+                                check(page, f"{other.name} plan")
+                            self.assertEqual(
+                                page.context["shell"]["workspace"], workspace
+                            )
 
     def test_switching_from_one_plan_does_not_bounce_back(self):
         event = self.plan(self.home, "Dentist")
