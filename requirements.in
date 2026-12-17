@@ -3,13 +3,13 @@ psycopg[binary,pool]==3.3.9
 channels==4.3.2
 daphne==4.2.3
 google-auth-oauthlib==1.5.0
-google-api-python-client==2.202.0
+google-api-python-client==2.203.0
 python-dotenv==1.2.4
 cryptography==50.0.2
 requests==2.34.2
 django-axes[ipware]==9.1.0
 django-ipware==9.0.1
-django-otp==1.7.5
+django-otp==1.8.0
 qrcode==8.2
 Pillow==13.0.0
 pytesseract==0.3.13
